@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
 DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
 
+# 1~10번: 기존 검증 세트 / 11~20번: 인기 확장 세트 (DART corp_code는 corpCode.xml로 교차 확인 권장)
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
     ("000660", "00164779", "SK하이닉스"),
@@ -20,7 +21,19 @@ STOCKS = [
     ("068270", "00420943", "셀트리온"),
     ("105560", "00688996", "KB금융"),
     ("373220", "01515323", "LG에너지솔루션"),
+    ("006400", "00126362", "삼성SDI"),
+    ("247540", "00877253", "에코프로비엠"),
+    ("086520", "00356361", "에코프로"),
+    ("055550", "00382199", "신한지주"),
+    ("329180", "01488720", "HD현대중공업"),
+    ("012450", "00164520", "한화에어로스페이스"),
+    ("042700", "00120182", "한미반도체"),
+    ("196170", "00860327", "알테오젠"),
+    ("034020", "00164797", "두산에너빌리티"),
+    ("000810", "00164733", "삼성화재"),
 ]
+
+EXCLUDED_MODEL_KEYWORDS = ("tts", "image", "audio", "embedding", "veo", "imagen", "live")
 
 
 def http_get_text(url: str, timeout: int = 15) -> str:
@@ -104,6 +117,11 @@ def extract_json_object(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def is_text_flash_model(name: str) -> bool:
+    low = name.lower()
+    return "flash" in low and not any(k in low for k in EXCLUDED_MODEL_KEYWORDS)
+
+
 def list_available_models(timeout: int = 15) -> list[str]:
     if not GEMINI_KEY:
         return []
@@ -121,7 +139,7 @@ def list_available_models(timeout: int = 15) -> list[str]:
             methods = m.get("supportedGenerationMethods", [])
             if "generateContent" in methods:
                 name = str(m.get("name", "")).replace("models/", "")
-                if "flash" in name and name not in found:
+                if is_text_flash_model(name) and name not in found:
                     found.append(name)
         return found[:4]
     except Exception:
@@ -162,10 +180,15 @@ def summarize_with_gemini(
         if titles
         else "실시간 수급 미연동; 최근 30일 주요 공시 없음"
     )
+    fallback_reason = (
+        f"최근 공시 {len(titles)}건 기준 요약(AI 일시 지연)"
+        if titles
+        else "최근 종가 추이 기준 요약(AI 일시 지연)"
+    )
 
     if not GEMINI_KEY:
         return {
-            "reason": f"최근 공시 {len(titles)}건 확인 기준",
+            "reason": fallback_reason,
             "temp_note": f"온도 {temp}도는 {band}입니다.",
             "flow_note": default_flow,
         }
@@ -187,42 +210,50 @@ def summarize_with_gemini(
     candidates = []
     for m in discovered_models + [
         "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
     ]:
-        if m and m not in candidates:
+        if m and is_text_flash_model(m) and m not in candidates:
             candidates.append(m)
 
     errors = []
     for model in candidates[:5]:
-        try:
-            status, raw = post_gemini_https(model, payload_obj)
-            if status != 200:
-                errors.append(f"{model}:HTTP_{status}")
-                continue
-            res = json.loads(raw)
-            parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-            parsed = extract_json_object(text)
+        for attempt in range(2):
+            try:
+                status, raw = post_gemini_https(model, payload_obj)
+                if status in (429, 503) and attempt == 0:
+                    time.sleep(2.5 if status == 429 else 1.5)
+                    continue
+                if status != 200:
+                    errors.append(f"{model}:HTTP_{status}")
+                    break
+                res = json.loads(raw)
+                parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                parsed = extract_json_object(text)
 
-            reason = str(parsed.get("reason") or f"공시 {len(titles)}건 기준 요약").strip()
-            temp_note = str(parsed.get("temp_note") or "").strip()
-            flow_note = str(parsed.get("flow_note") or "").strip()
+                reason = str(parsed.get("reason") or fallback_reason).strip()
+                temp_note = str(parsed.get("temp_note") or "").strip()
+                flow_note = str(parsed.get("flow_note") or "").strip()
 
-            if temp <= 70 and ("과열" in temp_note or "뜨겁" in temp_note):
-                temp_note = f"온도 {temp}도는 {band}입니다."
-            if not temp_note:
-                temp_note = f"온도 {temp}도는 {band}입니다."
+                if temp <= 70 and ("과열" in temp_note or "뜨겁" in temp_note):
+                    temp_note = f"온도 {temp}도는 {band}입니다."
+                if not temp_note:
+                    temp_note = f"온도 {temp}도는 {band}입니다."
 
-            if "수급" not in flow_note and "공시" not in flow_note:
-                flow_note = default_flow
+                if "수급" not in flow_note and "공시" not in flow_note:
+                    flow_note = default_flow
 
-            return {"reason": reason, "temp_note": temp_note, "flow_note": flow_note}
-        except Exception as e:
-            errors.append(f"{model}:{type(e).__name__}")
+                print(f"[AI 성공] {name}: {model}")
+                return {"reason": reason, "temp_note": temp_note, "flow_note": flow_note}
+            except Exception as e:
+                errors.append(f"{model}:{type(e).__name__}")
+                break
 
-    err_summary = " | ".join(errors)[:200]
+    print(f"[AI fallback] {name}: {' | '.join(errors)[:200]}")
     return {
-        "reason": f"AI fallback ({err_summary})",
+        "reason": fallback_reason,
         "temp_note": f"온도 {temp}도는 {band}입니다.",
         "flow_note": default_flow,
     }
@@ -235,7 +266,7 @@ def main():
     results = []
     for idx, (code, corp_code, name) in enumerate(STOCKS):
         if idx > 0:
-            time.sleep(1.5)
+            time.sleep(2.0)
         try:
             closes, latest_price, flt_rt = fetch_prices_naver(code)
             temp = calc_temp(closes)
