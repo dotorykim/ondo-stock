@@ -194,10 +194,4 @@ def summarize_with_gemini(
             if status != 200:
                 errors.append(f"{model}:HTTP_{status}")
                 continue
-            res = json.loads(raw)
-            parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-            parsed = extract_json_object(text)
-
-            reason = str(parsed.get("reason") or f"공시 {len(titles)}건 기준 요약").strip()
-            temp_note = str(parsed.get("temp_note
+            res = json.
