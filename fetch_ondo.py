@@ -1,0 +1,115 @@
+import json
+import os
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+
+GEMINI_KEY = os.environ["GEMINI_API_KEY"]
+DART_KEY = os.environ["DART_API_KEY"]
+DATA_GO_KR_KEY = os.environ["DATA_GO_KR_KEY"]
+
+STOCKS = [
+    ("005930", "00126380", "삼성전자"),
+    ("000660", "00164779", "SK하이닉스"),
+]
+
+def fetch_prices(srtn_cd: str) -> list[dict]:
+    base = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+    params = urllib.parse.urlencode({
+        "serviceKey": DATA_GO_KR_KEY,
+        "resultType": "json",
+        "numOfRows": 20,
+        "pageNo": 1,
+        "likeSrtnCd": srtn_cd,
+    })
+    with urllib.request.urlopen(f"{base}?{params}", timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
+    return list(reversed(items))
+
+def fetch_dart_titles(corp_code: str) -> list[str]:
+    bgn_de = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+    url = (
+        f"https://opendart.fss.or.kr/api/list.json"
+        f"?crtfc_key={DART_KEY}&corp_code={corp_code}&bgn_de={bgn_de}&page_count=5"
+    )
+    with urllib.request.urlopen(url, timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return [row["report_nm"] for row in data.get("list", [])]
+
+def calc_temp(closes: list[float]) -> int:
+    if len(closes) < 2:
+        return 50
+    low, high = min(closes), max(closes)
+    if high == low:
+        return 50
+    return max(0, min(100, round((closes[-1] - low) / (high - low) * 100)))
+
+def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> dict:
+    prompt = (
+        f"초보자도 이해할 한국 주식 요약만 JSON으로 답해. 매수/매도 권유 금지.\n"
+        f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
+        '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
+    )
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+    )
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }).encode("utf-8")
+    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        res = json.loads(r.read().decode("utf-8"))
+    return json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+
+def main():
+    results = []
+    for code, corp_code, name in STOCKS:
+        try:
+            price_rows = fetch_prices(code)
+            closes = [float(x["clpr"]) for x in price_rows if "clpr" in x]
+            latest_price = int(closes[-1]) if closes else 0
+            flt_rt = price_rows[-1].get("fltRt", "0") if price_rows else "0"
+            temp = calc_temp(closes)
+        except Exception as e:
+            print(f"[시세 오류] {name}: {e}")
+            closes, latest_price, flt_rt, temp = [], 0, "0", 50
+
+        try:
+            titles = fetch_dart_titles(corp_code)
+        except Exception as e:
+            print(f"[공시 오류] {name}: {e}")
+            titles = []
+
+        try:
+            summary = summarize_with_gemini(name, temp, closes, titles)
+        except Exception as e:
+            print(f"[AI 오류] {name}: {e}")
+            summary = {
+                "reason": "최근 공시 및 시세 확인 필요",
+                "temp_note": f"최근 가격대 기준 온도 {temp}도",
+                "flow_note": "수급 데이터는 2차 연동 예정",
+            }
+
+        results.append({
+            "code": code,
+            "name": name,
+            "price": latest_price,
+            "change_pct": flt_rt,
+            "temp": temp,
+            "titles": titles[:3],
+            **summary,
+        })
+
+    payload = {
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
+        "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
+        "items": results,
+    }
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+if __name__ == "__main__":
+    main()
