@@ -4,8 +4,14 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-DART_KEY = os.environ.get("DART_API_KEY", "").strip()
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
+DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
+
+# 깨진 프록시 환경변수 우회용 오프너 (실패 시 기본 urlopen 폴백)
+try:
+    OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+except Exception:
+    OPENER = None
 
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
@@ -19,6 +25,9 @@ def http_get_text(url: str, timeout: int = 15, headers: dict | None = None) -> s
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
     try:
+        if OPENER is not None:
+            with OPENER.open(req, timeout=timeout) as r:
+                return r.read().decode("utf-8", errors="replace")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
@@ -109,8 +118,7 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
     errors = []
 
     for model in models:
-        base_url = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
-        endpoint = f"{base_url}{model}:generateContent"
+        endpoint = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2},
@@ -125,8 +133,12 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25) as r:
-                res = json.loads(r.read().decode("utf-8", errors="replace"))
+            if OPENER is not None:
+                with OPENER.open(req, timeout=25) as r:
+                    res = json.loads(r.read().decode("utf-8", errors="replace"))
+            else:
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    res = json.loads(r.read().decode("utf-8", errors="replace"))
             parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
             parsed = extract_json_object(text)
