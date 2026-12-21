@@ -194,4 +194,77 @@ def summarize_with_gemini(
             if status != 200:
                 errors.append(f"{model}:HTTP_{status}")
                 continue
-            res = json.
+            res = json.loads(raw)
+            parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            parsed = extract_json_object(text)
+
+            reason = str(parsed.get("reason") or f"공시 {len(titles)}건 기준 요약").strip()
+            temp_note = str(parsed.get("temp_note") or "").strip()
+            flow_note = str(parsed.get("flow_note") or "").strip()
+
+            if temp <= 70 and ("과열" in temp_note or "뜨겁" in temp_note):
+                temp_note = f"온도 {temp}도는 {band}입니다."
+            if not temp_note:
+                temp_note = f"온도 {temp}도는 {band}입니다."
+
+            if "수급" not in flow_note and "공시" not in flow_note:
+                flow_note = default_flow
+
+            return (
+                {"reason": reason, "temp_note": temp_note, "flow_note": flow_note},
+                f"OK:{model}",
+            )
+        except Exception as e:
+            errors.append(f"{model}:{type(e).__name__}")
+
+    err_summary = " | ".join(errors)[:200]
+    return (
+        {
+            "reason": f"AI fallback ({err_summary})",
+            "temp_note": f"온도 {temp}도는 {band}입니다.",
+            "flow_note": default_flow,
+        },
+        f"ERR:{err_summary}",
+    )
+
+
+def main():
+    discovered_models = list_available_models()
+    print(f"[감지된 모델] {discovered_models}")
+
+    results = []
+    statuses = []
+    for idx, (code, corp_code, name) in enumerate(STOCKS):
+        if idx > 0:
+            time.sleep(1.5)
+        try:
+            closes, latest_price, flt_rt = fetch_prices_naver(code)
+            temp = calc_temp(closes)
+        except Exception as e:
+            print(f"[시세 실패] {name}: {e}")
+            closes, latest_price, flt_rt, temp = [], 0, "0", 50
+
+        try:
+            titles = fetch_dart_titles(corp_code)
+        except Exception as e:
+            print(f"[공시 실패] {name}: {e}")
+            titles = []
+
+        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
+        statuses.append(f"{name}:{ai_status}")
+        print(f"[AI 상태] {name}: {ai_status}")
+
+        results.append({
+            "code": code,
+            "name": name,
+            "price": latest_price,
+            "change_pct": flt_rt,
+            "temp": temp,
+            "titles": titles[:3],
+            "ai_status": ai_status,
+            **summary,
+        })
+
+    payload = {
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%
