@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import urllib.error
@@ -7,27 +8,15 @@ from datetime import datetime, timedelta
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
 DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
 
-# 깨진 프록시 환경변수 우회용 오프너 (실패 시 기본 urlopen 폴백)
-try:
-    OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-except Exception:
-    OPENER = None
-
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
     ("000660", "00164779", "SK하이닉스"),
 ]
 
 
-def http_get_text(url: str, timeout: int = 15, headers: dict | None = None) -> str:
-    req_headers = {"User-Agent": "Mozilla/5.0"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers)
+def http_get_text(url: str, timeout: int = 15) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        if OPENER is not None:
-            with OPENER.open(req, timeout=timeout) as r:
-                return r.read().decode("utf-8", errors="replace")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
@@ -98,6 +87,25 @@ def extract_json_object(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple[int, str]:
+    host = "generativelanguage.googleapis.com"
+    path = f"/v1beta/models/{model}:generateContent"
+    body = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "x-goog-api-key": GEMINI_KEY,
+        "Content-Length": str(len(body)),
+    }
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        return resp.status, raw
+    finally:
+        conn.close()
+
+
 def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> tuple[dict, str]:
     if not GEMINI_KEY:
         return (
@@ -114,31 +122,20 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
         f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
         '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
     )
+    payload_obj = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2},
+    }
     models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
     errors = []
 
     for model in models:
-        endpoint = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
-        body = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.2},
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            endpoint,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": GEMINI_KEY,
-            },
-            method="POST",
-        )
         try:
-            if OPENER is not None:
-                with OPENER.open(req, timeout=25) as r:
-                    res = json.loads(r.read().decode("utf-8", errors="replace"))
-            else:
-                with urllib.request.urlopen(req, timeout=25) as r:
-                    res = json.loads(r.read().decode("utf-8", errors="replace"))
+            status, raw = post_gemini_https(model, payload_obj)
+            if status != 200:
+                errors.append(f"{model}:HTTP_{status}:{raw[:100]}")
+                continue
+            res = json.loads(raw)
             parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
             parsed = extract_json_object(text)
@@ -150,13 +147,10 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
                 },
                 f"OK:{model}",
             )
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="replace")[:120]
-            errors.append(f"{model}=HTTP {e.code} {err_body}")
         except Exception as e:
-            errors.append(f"{model}={str(e)[:100]}")
+            errors.append(f"{model}:{type(e).__name__}:{str(e)[:90]}")
 
-    err_summary = " | ".join(errors)[:220]
+    err_summary = " | ".join(errors)[:240]
     return (
         {
             "reason": f"AI fallback ({err_summary})",
