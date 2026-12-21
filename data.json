@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-21 08:12 KST",
+  "updated_at": "2026-12-21 08:16 KST",
   "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
-  "ai_debug": "삼성전자:ERR:gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla / SK하이닉스:ERR:gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla",
+  "ai_debug": "삼성전자:OK:gemini-flash-lite-latest / SK하이닉스:OK:gemini-flash-lite-latest",
   "items": [
     {
       "code": "005930",
@@ -14,10 +14,10 @@
         "임원ㆍ주요주주특정증권등소유상황보고서",
         "최대주주등소유주식변동신고서              "
       ],
-      "ai_status": "ERR:gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla",
-      "reason": "AI fallback (gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla)",
-      "temp_note": "최근 가격대 기준 온도 24도",
-      "flow_note": "수급 데이터는 2차 연동 예정"
+      "ai_status": "OK:gemini-flash-lite-latest",
+      "reason": "최근 5일간 주가가 17만 2천 원대에서 18만 5천 원대로 상승하며 우상향 흐름을 보였습니다.",
+      "temp_note": "현재 투자 심리 온도는 24도로, 초보자가 접근하기에는 다소 뜨겁거나 과열된 구간일 수 있어 주의가 필요합니다.",
+      "flow_note": "최근 대량보유 보고와 타법인 출자, 종속회사 유상증자 등 기업 지배구조와 자회사 관련 주요 공시들이 다수 발생했습니다."
     },
     {
       "code": "000660",
@@ -30,10 +30,10 @@
         "임원ㆍ주요주주특정증권등소유상황보고서",
         "임원ㆍ주요주주특정증권등소유상황보고서"
       ],
-      "ai_status": "ERR:gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla",
-      "reason": "AI fallback (gemini-2.5-flash:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-flash is no longer avai | gemini-2.5-flash-lite:HTTP_404:{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"This model models/gemini-2.5-fla)",
-      "temp_note": "최근 가격대 기준 온도 46도",
-      "flow_note": "수급 데이터는 2차 연동 예정"
+      "ai_status": "OK:gemini-flash-lite-latest",
+      "reason": "최근 주가는 등락을 반복하며 소폭 상승세를 보이고 있으며, 자사주 취득과 임원 지분 변동 등의 공시가 있었습니다.",
+      "temp_note": "온도 46도는 현재 시장에서 중립적인 관심과 균형 잡힌 심리가 유지되고 있음을 뜻합니다.",
+      "flow_note": "최근 주가는 115만 원대에서 출발해 124만 원대에 안착하며 완만한 우상향 흐름을 보이고 있습니다."
     }
   ]
 }
