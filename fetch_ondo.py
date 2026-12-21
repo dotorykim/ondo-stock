@@ -48,23 +48,39 @@ def http_get_text(url: str, timeout: int = 15) -> str:
 
 
 def fetch_index_naver(code: str) -> dict:
-    try:
-        raw = http_get_text(f"https://m.stock.naver.com/api/index/{code}/basic")
-        data = json.loads(raw)
-        val = str(data.get("closePrice", "")).strip()
-        pct_raw = str(data.get("fluctuationsRatio", "")).strip()
-        pct = ""
-        if pct_raw:
-            cleaned = pct_raw.rstrip("%").strip()
-            try:
-                num = float(cleaned.replace(",", ""))
-                pct = f"{num:+.2f}%"
-            except ValueError:
-                pct = pct_raw if pct_raw.endswith("%") else f"{pct_raw}%"
-        return {"value": val or "-", "change_pct": pct}
-    except Exception as e:
-        print(f"[지수 실패] {code}: {e}")
-        return {"value": "-", "change_pct": ""}
+    endpoints = [
+        f"https://m.stock.naver.com/api/index/{code}/basic",
+        f"https://m.stock.naver.com/api/index/{code}/price?pageSize=1&page=1",
+    ]
+    last_err = None
+    for url in endpoints:
+        try:
+            raw = http_get_text(url)
+            data = json.loads(raw)
+            if isinstance(data, list) and data:
+                row = data[0]
+                val = str(row.get("closePrice") or "").strip()
+                pct_raw = str(row.get("fluctuationsRatio") or "").strip()
+            elif isinstance(data, dict):
+                val = str(data.get("closePrice") or "").strip()
+                pct_raw = str(data.get("fluctuationsRatio") or "").strip()
+            else:
+                continue
+
+            if val:
+                pct = ""
+                if pct_raw:
+                    cleaned = pct_raw.rstrip("%").replace(",", "").strip()
+                    try:
+                        pct = f"{float(cleaned):+.2f}%"
+                    except ValueError:
+                        pct = pct_raw if pct_raw.endswith("%") else f"{pct_raw}%"
+                return {"value": val, "change_pct": pct}
+        except Exception as e:
+            last_err = e
+
+    print(f"[지수 실패] {code}: {last_err}")
+    return {"value": "-", "change_pct": ""}
 
 
 def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
