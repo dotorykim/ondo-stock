@@ -322,3 +322,142 @@
     }
 
     function formatPct(raw) {
+      const s = String(raw ?? "").trim().replace(/\s+/g, "");
+      if (!s || s === "-") return "";
+      const cleaned = s.replace(/%/g, "").replace(/^\++/, "");
+      const num = Number(cleaned.replace(/,/g, ""));
+      if (!Number.isNaN(num)) {
+        return `${num > 0 ? "+" : ""}${num.toFixed(2)}%`;
+      }
+      return cleaned.startsWith("-") ? `${cleaned}%` : `+${cleaned}%`;
+    }
+
+    function setIndex(valEl, pctEl, obj) {
+      const val = obj && obj.value != null ? String(obj.value).trim() : "-";
+      valEl.textContent = val || "-";
+      const pct = formatPct(obj ? obj.change_pct : "");
+      pctEl.textContent = pct;
+      pctEl.className = pct.startsWith("-") ? "down" : pct ? "up" : "";
+    }
+
+    function updateTabs() {
+      document.getElementById("tabFav").textContent = `★ 즐겨찾기 (${favs.length})`;
+      document.getElementById("tabAll").textContent = `전체 ${allItems.length}종목 보기`;
+      document.getElementById("bandFilters").style.display = currentView === "all" ? "flex" : "none";
+    }
+
+    function render() {
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      const sort = document.getElementById("sort").value;
+
+      let list = allItems.filter((it) => {
+        const code = String(it.code || "");
+        const name = String(it.name || "");
+        const t = Number(it.temp ?? 50);
+
+        if (q) {
+          return name.toLowerCase().includes(q) || code.toLowerCase().includes(q);
+        }
+        if (currentView === "fav" && !favs.includes(code)) return false;
+        if (currentView === "all") {
+          if (currentBand === "cold" && t > 30) return false;
+          if (currentBand === "mid" && (t <= 30 || t >= 70)) return false;
+          if (currentBand === "hot" && t < 70) return false;
+        }
+        return true;
+      });
+
+      if (sort === "temp-desc") list.sort((a, b) => (b.temp ?? 0) - (a.temp ?? 0));
+      if (sort === "temp-asc") list.sort((a, b) => (a.temp ?? 0) - (b.temp ?? 0));
+      if (sort === "name") list.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+
+      const grid = document.getElementById("grid");
+      if (!list.length) {
+        grid.innerHTML = `<div class="empty">${currentView === "fav" && !q ? "즐겨찾기한 종목이 없어. '전체 20종목 보기'에서 ☆를 눌러 추가해 봐." : "조건에 맞는 종목이 없어."}</div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map((it) => {
+        const code = String(it.code || "");
+        const isFav = favs.includes(code);
+        const t = Math.max(0, Math.min(100, Number(it.temp ?? 50)));
+        const color = tempColor(t);
+        const price = Number(it.price || 0).toLocaleString("ko-KR");
+        const pct = formatPct(it.change_pct ?? "0");
+        const titles = Array.isArray(it.disclosures) ? it.disclosures : (Array.isArray(it.titles) ? it.titles : []);
+        const summary = it.summary || it.reason || "";
+        return `
+          <article class="card" onclick="this.classList.toggle('open')">
+            <div class="row">
+              <div class="name-wrap">
+                <button class="star-btn ${isFav ? "active" : ""}" onclick="toggleFav('${code}', event)" aria-label="즐겨찾기">${isFav ? "★" : "☆"}</button>
+                <span class="name">${it.name}</span>
+                <span class="code">${code}</span>
+              </div>
+              <span class="temp" style="color:${color}">${t}°</span>
+            </div>
+            <div class="sub">
+              <span>${price}원</span>
+              <span class="${pct.startsWith("-") ? "down" : "up"}">${pct || "0.00%"}</span>
+            </div>
+            <div class="bar"><i style="width:${t}%;background:${color}"></i></div>
+            <div class="reason">${summary}</div>
+            <div class="details">
+              <p><strong>온도:</strong> ${it.temp_label || it.temp_note || ""}</p>
+              ${it.flow_note ? `<p><strong>수급:</strong> ${it.flow_note}</p>` : ""}
+              ${titles.length ? `<ul>${titles.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function init() {
+      const res = await fetch(`./data.json?v=${Date.now()}`, { cache: "no-store" });
+      const data = await res.json();
+
+      allItems = Array.isArray(data.items) ? data.items : [];
+      document.getElementById("updatedAt").textContent = data.updated_at ? `기준 ${data.updated_at}` : "";
+      document.getElementById("weather").textContent = data.market_weather || "";
+
+      const avg = data.avg_temp ?? (allItems.length
+        ? Math.round(allItems.reduce((acc, x) => acc + Number(x.temp ?? 50), 0) / allItems.length)
+        : 50);
+      document.getElementById("avgTemp").textContent = `${avg}°`;
+
+      const indices = data.indices || {};
+      const kospi = indices.KOSPI || indices.kospi || data.kospi;
+      const kosdaq = indices.KOSDAQ || indices.kosdaq || data.kosdaq;
+      setIndex(document.getElementById("kospiVal"), document.getElementById("kospiPct"), kospi);
+      setIndex(document.getElementById("kosdaqVal"), document.getElementById("kosdaqPct"), kosdaq);
+
+      updateTabs();
+      render();
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentView = btn.dataset.view;
+        document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+        updateTabs();
+        render();
+      });
+    });
+
+    document.getElementById("bandFilters").addEventListener("click", (e) => {
+      const btn = e.target.closest(".pill");
+      if (!btn) return;
+      currentBand = btn.dataset.band;
+      document.querySelectorAll(".pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("sort").addEventListener("change", render);
+
+    updateCalendarClock();
+    setInterval(updateCalendarClock, 1000);
+    init();
+  </script>
+</body>
+</html>
