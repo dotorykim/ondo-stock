@@ -243,28 +243,4 @@ def main():
             temp = calc_temp(closes)
         except Exception as e:
             print(f"[시세 실패] {name}: {e}")
-            closes, latest_price, flt_rt, temp = [], 0, "0", 50
-
-        try:
-            titles = fetch_dart_titles(corp_code)
-        except Exception as e:
-            print(f"[공시 실패] {name}: {e}")
-            titles = []
-
-        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
-        statuses.append(f"{name}:{ai_status}")
-        print(f"[AI 상태] {name}: {ai_status}")
-
-        results.append({
-            "code": code,
-            "name": name,
-            "price": latest_price,
-            "change_pct": flt_rt,
-            "temp": temp,
-            "titles": titles[:3],
-            "ai_status": ai_status,
-            **summary,
-        })
-
-    payload = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%
+            closes, latest_price, flt
