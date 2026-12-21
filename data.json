@@ -1,13 +1,13 @@
 {
-  "updated_at": "2026-12-21 08:04 KST",
+  "updated_at": "2026-12-21 08:07 KST",
   "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
   "ai_debug": "삼성전자:ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [https> / SK하이닉스:ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [https>",
   "items": [
     {
       "code": "005930",
       "name": "삼성전자",
-      "price": 185400,
-      "change_pct": "4.10",
+      "price": 185500,
+      "change_pct": "4.15",
       "temp": 24,
       "titles": [
         "주식등의대량보유상황보고서(일반)",
