@@ -3,62 +3,219 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <title>온도주식 (ONDO)</title>
+  <title>Ondo Stock</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f4f6f9; color: #111; }
-    .wrap { max-width: 480px; margin: 0 auto; padding: 16px; }
-    .weather { background: linear-gradient(135deg, #334155, #64748b); color: #fff; padding: 12px 14px; border-radius: 12px; }
-    .weather small { font-size: 11px; opacity: 0.9; display: block; }
-    .weather p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.35; }
-    .card { background: #fff; border-radius: 14px; padding: 14px; margin-top: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
-    .top { display: flex; justify-content: space-between; align-items: baseline; }
-    .temp { font-size: 22px; font-weight: 800; }
-    .sub { font-size: 12px; color: #475569; margin-top: 4px; }
-    .lines { margin: 10px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.5; }
-    .disc { margin-top: 18px; font-size: 11px; color: #64748b; text-align: center; }
+    :root {
+      --bg: #0f141b;
+      --surface: #171f2a;
+      --surface-2: #1e2938;
+      --text: #eef3f8;
+      --muted: #94a3b8;
+      --line: rgba(255, 255, 255, 0.08);
+      --cold: #38bdf8;
+      --mid: #eab308;
+      --hot: #f97316;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; }
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .hero-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .title { font-size: 20px; font-weight: 700; margin: 0; }
+    .meta { color: var(--muted); font-size: 12px; }
+    .weather { margin: 8px 0 0; font-size: 14px; color: #cbd5e1; }
+    .stats { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .pill {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .pill.active { border-color: #fff; font-weight: 600; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    input, select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 14px;
+    }
+    input { flex: 1; min-width: 180px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .card:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.22); }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .name { font-weight: 700; font-size: 15px; }
+    .code { color: var(--muted); font-size: 12px; margin-left: 4px; }
+    .temp { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .sub { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: var(--muted); }
+    .bar {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      margin: 10px 0;
+    }
+    .bar > i { display: block; height: 100%; border-radius: 999px; }
+    .reason { font-size: 13px; color: #dbe4ee; }
+    .details {
+      display: none;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .card.open .details { display: block; }
+    .details p { margin: 0 0 6px; }
+    .details ul { margin: 4px 0 0; padding-left: 16px; }
+    .disc { margin-top: 18px; font-size: 12px; color: var(--muted); text-align: center; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="weather">
-      <small id="updated">불러오는 중...</small>
-      <p id="weather">오늘의 한국 증시 날씨를 불러오고 있어요.</p>
-    </div>
-    <div id="list"></div>
-    <div class="disc">본 서비스의 요약과 온도는 투자 참고용 정보이며, 투자 판단과 책임은 본인에게 있습니다.</div>
+    <section class="hero">
+      <div class="hero-top">
+        <h1 class="title">Ondo Stock</h1>
+        <span class="meta" id="updatedAt">불러오는 중...</span>
+      </div>
+      <p class="weather" id="weather"></p>
+      <div class="stats" id="filters">
+        <button class="pill active" data-filter="all">전체</button>
+        <button class="pill" data-filter="cold">저온 ≤30</button>
+        <button class="pill" data-filter="mid">중립 31~69</button>
+        <button class="pill" data-filter="hot">과열 ≥70</button>
+      </div>
+    </section>
+
+    <section class="controls">
+      <input id="search" type="search" placeholder="종목명 또는 코드 검색 (예: 삼성, 005930)" />
+      <select id="sort">
+        <option value="default">기본 순서</option>
+        <option value="temp-desc">온도 높은 순</option>
+        <option value="temp-asc">온도 낮은 순</option>
+        <option value="name">이름순</option>
+      </select>
+    </section>
+
+    <section class="grid" id="grid"></section>
+    <p class="disc">시세·공시 기반 참고용 온도 지표이며 투자 권유가 아닙니다.</p>
   </div>
+
   <script>
-    const url = "./data.json?v=" + Date.now();
-    fetch(url, { cache: "no-store" })
-      .then(r => {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(d => {
-        document.getElementById("updated").textContent = "기준: " + (d.updated_at || "-");
-        document.getElementById("weather").textContent = d.market_weather || "";
-        const list = document.getElementById("list");
-        list.innerHTML = (d.items || []).map(it => `
-          <div class="card">
-            <div class="top">
-              <strong>${it.name || ""} (${it.code || ""})</strong>
-              <span class="temp">${it.temp ?? 50}°</span>
+    let allItems = [];
+    let currentFilter = "all";
+
+    function tempColor(t) {
+      if (t <= 30) return "var(--cold)";
+      if (t < 70) return "var(--mid)";
+      return "var(--hot)";
+    }
+
+    function render() {
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      const sort = document.getElementById("sort").value;
+
+      let list = allItems.filter((it) => {
+        const t = Number(it.temp ?? 50);
+        if (currentFilter === "cold" && t > 30) return false;
+        if (currentFilter === "mid" && (t <= 30 || t >= 70)) return false;
+        if (currentFilter === "hot" && t < 70) return false;
+        if (!q) return true;
+        return String(it.name || "").toLowerCase().includes(q) || String(it.code || "").includes(q);
+      });
+
+      if (sort === "temp-desc") list.sort((a, b) => (b.temp ?? 0) - (a.temp ?? 0));
+      if (sort === "temp-asc") list.sort((a, b) => (a.temp ?? 0) - (b.temp ?? 0));
+      if (sort === "name") list.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+
+      const grid = document.getElementById("grid");
+      grid.innerHTML = list.map((it) => {
+        const t = Math.max(0, Math.min(100, Number(it.temp ?? 50)));
+        const color = tempColor(t);
+        const price = Number(it.price || 0).toLocaleString("ko-KR");
+        const pct = String(it.change_pct ?? "0");
+        const titles = Array.isArray(it.titles) ? it.titles : [];
+        return `
+          <article class="card" onclick="this.classList.toggle('open')">
+            <div class="row">
+              <div><span class="name">${it.name}</span><span class="code">${it.code}</span></div>
+              <span class="temp" style="color:${color}">${t}°</span>
             </div>
             <div class="sub">
-              종가 ${Number(it.price || 0).toLocaleString()}원 (${it.change_pct ?? 0}%)
+              <span>${price}원</span>
+              <span>${pct.startsWith("-") ? pct : "+" + pct}%</span>
             </div>
-            <ul class="lines">
-              <li><b>이유:</b> ${it.reason || "-"}</li>
-              <li><b>온도:</b> ${it.temp_note || "-"}</li>
-              <li><b>수급:</b> ${it.flow_note || "-"}</li>
-            </ul>
-          </div>
-        `).join("");
-      })
-      .catch(err => {
-        document.getElementById("weather").textContent = "data.json을 못 읽었어요 (" + err.message + ")";
-      });
+            <div class="bar"><i style="width:${t}%;background:${color}"></i></div>
+            <div class="reason">${it.reason || ""}</div>
+            <div class="details">
+              <p><strong>온도:</strong> ${it.temp_note || ""}</p>
+              <p><strong>수급:</strong> ${it.flow_note || ""}</p>
+              ${titles.length ? `<ul>${titles.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function init() {
+      const res = await fetch(`./data.json?v=${Date.now()}`);
+      const data = await res.json();
+      document.getElementById("updatedAt").textContent = data.updated_at || "";
+      document.getElementById("weather").textContent = data.market_weather || "";
+      allItems = Array.isArray(data.items) ? data.items : [];
+
+      const total = allItems.length;
+      const hot = allItems.filter((x) => Number(x.temp) >= 70).length;
+      const cold = allItems.filter((x) => Number(x.temp) <= 30).length;
+      document.querySelector('[data-filter="all"]').textContent = `전체 ${total}`;
+      document.querySelector('[data-filter="cold"]').textContent = `저온 ${cold}`;
+      document.querySelector('[data-filter="hot"]').textContent = `과열 ${hot}`;
+      render();
+    }
+
+    document.getElementById("filters").addEventListener("click", (e) => {
+      const btn = e.target.closest(".pill");
+      if (!btn) return;
+      currentFilter = btn.dataset.filter;
+      document.querySelectorAll(".pill").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("sort").addEventListener("change", render);
+    init();
   </script>
 </body>
 </html>
