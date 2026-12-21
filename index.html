@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>온도주식 (ONDO)</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f9; color: #111; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f4f6f9; color: #111; }
     .wrap { max-width: 480px; margin: 0 auto; padding: 16px; }
-    .weather { background: linear-gradient(135deg, #475569, #64748b); color: #fff; padding: 10px 14px; border-radius: 12px; }
+    .weather { background: linear-gradient(135deg, #334155, #64748b); color: #fff; padding: 12px 14px; border-radius: 12px; }
     .weather small { font-size: 11px; opacity: 0.9; display: block; }
-    .weather p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.3; }
+    .weather p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.35; }
     .card { background: #fff; border-radius: 14px; padding: 14px; margin-top: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
     .top { display: flex; justify-content: space-between; align-items: baseline; }
     .temp { font-size: 22px; font-weight: 800; }
+    .sub { font-size: 12px; color: #475569; margin-top: 4px; }
     .lines { margin: 10px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.5; }
     .disc { margin-top: 18px; font-size: 11px; color: #64748b; text-align: center; }
   </style>
@@ -27,8 +29,12 @@
     <div class="disc">본 서비스의 요약과 온도는 투자 참고용 정보이며, 투자 판단과 책임은 본인에게 있습니다.</div>
   </div>
   <script>
-    fetch("./data.json?t=" + Date.now())
-      .then(r => r.json())
+    const url = "./data.json?v=" + Date.now();
+    fetch(url, { cache: "no-store" })
+      .then(r => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(d => {
         document.getElementById("updated").textContent = "기준: " + (d.updated_at || "-");
         document.getElementById("weather").textContent = d.market_weather || "";
@@ -36,11 +42,11 @@
         list.innerHTML = (d.items || []).map(it => `
           <div class="card">
             <div class="top">
-              <strong>${it.name} (${it.code})</strong>
-              <span class="temp">${it.temp}°</span>
+              <strong>${it.name || ""} (${it.code || ""})</strong>
+              <span class="temp">${it.temp ?? 50}°</span>
             </div>
-            <div style="font-size:12px;color:#475569;margin-top:4px;">
-              종가 ${Number(it.price || 0).toLocaleString()}원 (${it.change_pct || 0}%)
+            <div class="sub">
+              종가 ${Number(it.price || 0).toLocaleString()}원 (${it.change_pct ?? 0}%)
             </div>
             <ul class="lines">
               <li><b>이유:</b> ${it.reason || "-"}</li>
@@ -50,8 +56,8 @@
           </div>
         `).join("");
       })
-      .catch(() => {
-        document.getElementById("weather").textContent = "아직 data.json을 못 읽었어요. 잠시 후 새로고침해 주세요.";
+      .catch(err => {
+        document.getElementById("weather").textContent = "data.json을 못 읽었어요 (" + err.message + ")";
       });
   </script>
 </body>
