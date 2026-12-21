@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,6 +35,7 @@ jobs:
           git config user.name "ondo-bot"
           git config user.email "ondo-bot@users.noreply.github.com"
           git add data.json
-          git commit -m "chore: update data.json" || echo "No changes to commit"
-          git pull --rebase origin main
-             git push
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: update data.json"
+          git pull --rebase --autostash origin main
+          git push origin main
