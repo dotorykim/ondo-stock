@@ -12,6 +12,14 @@ DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
     ("000660", "00164779", "SK하이닉스"),
+    ("005380", "00164742", "현대차"),
+    ("000270", "00164788", "기아"),
+    ("035420", "00266961", "NAVER"),
+    ("035720", "00258801", "카카오"),
+    ("207940", "00877059", "삼성바이오로직스"),
+    ("068270", "00420943", "셀트리온"),
+    ("105560", "00688996", "KB금융"),
+    ("373220", "01515323", "LG에너지솔루션"),
 ]
 
 
@@ -147,7 +155,7 @@ def summarize_with_gemini(
     closes: list[float],
     titles: list[str],
     discovered_models: list[str],
-) -> tuple[dict, str]:
+) -> dict:
     band = temp_band_label(temp)
     default_flow = (
         f"실시간 수급 미연동; 최근 공시 {len(titles)}건 기준 확인 필요"
@@ -156,14 +164,11 @@ def summarize_with_gemini(
     )
 
     if not GEMINI_KEY:
-        return (
-            {
-                "reason": f"최근 공시 {len(titles)}건 확인 기준",
-                "temp_note": f"온도 {temp}도는 {band}입니다.",
-                "flow_note": default_flow,
-            },
-            "NO_GEMINI_KEY",
-        )
+        return {
+            "reason": f"최근 공시 {len(titles)}건 확인 기준",
+            "temp_note": f"온도 {temp}도는 {band}입니다.",
+            "flow_note": default_flow,
+        }
 
     prompt = (
         "너는 한국 주식 데이터를 초보자용 JSON으로만 정리한다. 매수/매도 추천 금지.\n"
@@ -211,22 +216,16 @@ def summarize_with_gemini(
             if "수급" not in flow_note and "공시" not in flow_note:
                 flow_note = default_flow
 
-            return (
-                {"reason": reason, "temp_note": temp_note, "flow_note": flow_note},
-                f"OK:{model}",
-            )
+            return {"reason": reason, "temp_note": temp_note, "flow_note": flow_note}
         except Exception as e:
             errors.append(f"{model}:{type(e).__name__}")
 
     err_summary = " | ".join(errors)[:200]
-    return (
-        {
-            "reason": f"AI fallback ({err_summary})",
-            "temp_note": f"온도 {temp}도는 {band}입니다.",
-            "flow_note": default_flow,
-        },
-        f"ERR:{err_summary}",
-    )
+    return {
+        "reason": f"AI fallback ({err_summary})",
+        "temp_note": f"온도 {temp}도는 {band}입니다.",
+        "flow_note": default_flow,
+    }
 
 
 def main():
@@ -234,7 +233,6 @@ def main():
     print(f"[감지된 모델] {discovered_models}")
 
     results = []
-    statuses = []
     for idx, (code, corp_code, name) in enumerate(STOCKS):
         if idx > 0:
             time.sleep(1.5)
@@ -251,9 +249,7 @@ def main():
             print(f"[공시 실패] {name}: {e}")
             titles = []
 
-        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
-        statuses.append(f"{name}:{ai_status}")
-        print(f"[AI 상태] {name}: {ai_status}")
+        summary = summarize_with_gemini(name, temp, closes, titles, discovered_models)
 
         results.append({
             "code": code,
@@ -262,14 +258,12 @@ def main():
             "change_pct": flt_rt,
             "temp": temp,
             "titles": titles[:3],
-            "ai_status": ai_status,
             **summary,
         })
 
     payload = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
         "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
-        "ai_debug": " / ".join(statuses),
         "items": results,
     }
     with open("data.json", "w", encoding="utf-8") as f:
