@@ -28,14 +28,17 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python fetch_ondo.py
+        run: python -u fetch_ondo.py
 
       - name: Commit and push data.json
         run: |
           git config user.name "ondo-bot"
           git config user.email "ondo-bot@users.noreply.github.com"
           git add data.json
-          git diff --cached --quiet && exit 0
+          if git diff --cached --quiet; then
+            echo "No changes to data.json"
+            exit 0
+          fi
           git commit -m "chore: update data.json"
           git pull --rebase --autostash origin main
           git push origin main
