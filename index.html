@@ -375,3 +375,113 @@
       if (sort === "name") list.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
 
       const grid = document.getElementById("grid");
+      if (!list.length) {
+        grid.innerHTML = `<div class="empty">표시할 종목이 없어요.</div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map((it) => {
+        const code = String(it.code || "");
+        const name = String(it.name || code);
+        const temp = Number(it.temp ?? 50);
+        const isFav = favs.includes(code);
+        const color = tempColor(temp);
+        const reasons = Array.isArray(it.reasons) ? it.reasons : [];
+        return `
+          <article class="card" onclick="this.classList.toggle('open')">
+            <div class="row">
+              <div class="name-wrap">
+                <button class="star-btn ${isFav ? "active" : ""}" onclick="toggleFav('${code}', event)" aria-label="즐겨찾기">★</button>
+                <span class="name">${name}</span>
+                <span class="code">${code}</span>
+              </div>
+              <span class="temp" style="color:${color}">${temp}°</span>
+            </div>
+            <div class="sub">
+              <span>${it.status || ""}</span>
+              <span>${it.change_pct ? formatPct(it.change_pct) : ""}</span>
+            </div>
+            <div class="bar"><i style="width:${Math.max(0, Math.min(100, temp))}%;background:${color}"></i></div>
+            <div class="reason">${it.summary || ""}</div>
+            <div class="details">
+              <p>${it.detail || ""}</p>
+              ${reasons.length ? `<ul>${reasons.map((r) => `<li>${r}</li>`).join("")}</ul>` : ""}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function init() {
+      try {
+        const res = await fetch(`./data.json?v=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        allItems = Array.isArray(data.items) ? data.items : [];
+        document.getElementById("updatedAt").textContent = data.updated_at ? `기준 ${data.updated_at}` : "";
+        document.getElementById("weather").textContent = data.market_weather || "";
+
+        const avg = data.avg_temp ?? (allItems.length
+          ? Math.round(allItems.reduce((acc, x) => acc + Number(x.temp ?? 50), 0) / allItems.length)
+          : 50);
+        document.getElementById("avgTemp").textContent = `${avg}°`;
+
+        const indices = data.indices || {};
+        setIndex(
+          document.getElementById("kospiVal"),
+          document.getElementById("kospiPct"),
+          indices.KOSPI || indices.kospi || data.kospi
+        );
+        setIndex(
+          document.getElementById("kosdaqVal"),
+          document.getElementById("kosdaqPct"),
+          indices.KOSDAQ || indices.kosdaq || data.kosdaq
+        );
+
+        updateTabs();
+        render();
+      } catch (err) {
+        document.getElementById("updatedAt").textContent = "데이터 로드 실패";
+        document.getElementById("grid").innerHTML =
+          `<div class="empty">data.json을 불러오지 못했어요 (${err.message}).</div>`;
+      }
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentView = btn.dataset.view;
+        updateTabs();
+        render();
+      });
+    });
+
+    document.querySelectorAll(".pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentBand = btn.dataset.band;
+        render();
+      });
+    });
+
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("sort").addEventListener("change", render);
+
+    updateCalendarClock();
+    setInterval(updateCalendarClock, 1000);
+    init();
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker
+          .register("./sw.js", { updateViaCache: "none" })
+          .then((reg) => reg.update())
+          .catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
