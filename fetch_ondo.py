@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -74,6 +75,14 @@ def calc_temp(closes: list[float]) -> int:
     return max(0, min(100, round((closes[-1] - low) / (high - low) * 100)))
 
 
+def temp_band_label(temp: int) -> str:
+    if temp < 30:
+        return "낮은 편(관망·저점 부근)"
+    if temp <= 70:
+        return "중립 구간"
+    return "높은 편(단기 과열 주의)"
+
+
 def extract_json_object(text: str) -> dict:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -139,38 +148,47 @@ def summarize_with_gemini(
     titles: list[str],
     discovered_models: list[str],
 ) -> tuple[dict, str]:
+    band = temp_band_label(temp)
+    default_flow = (
+        f"실시간 수급 미연동; 최근 공시 {len(titles)}건 기준 확인 필요"
+        if titles
+        else "실시간 수급 미연동; 최근 30일 주요 공시 없음"
+    )
+
     if not GEMINI_KEY:
         return (
             {
-                "reason": f"최근 공시 {len(titles)}건 확인 기준(naver)",
-                "temp_note": f"최근 가격대 기준 온도 {temp}도",
-                "flow_note": "수급 데이터는 2차 연동 예정",
+                "reason": f"최근 공시 {len(titles)}건 확인 기준",
+                "temp_note": f"온도 {temp}도는 {band}입니다.",
+                "flow_note": default_flow,
             },
             "NO_GEMINI_KEY",
         )
 
     prompt = (
-        "초보자도 이해할 한국 주식 요약만 JSON으로 답해. 매수/매도 권유 금지.\n"
-        f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
-        '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
+        "너는 한국 주식 데이터를 초보자용 JSON으로만 정리한다. 매수/매도 추천 금지.\n"
+        "규칙:\n"
+        "1) reason: 최근 종가 추이와 공시 제목을 합친 1문장 요약.\n"
+        f"2) temp_note: 반드시 온도 {temp}도({band})와 모순되지 않게 1문장 작성. '과열'은 70 초과일 때만 사용.\n"
+        "3) flow_note: 외국인/기관 수급 수치가 없으므로 '수급 미연동'을 전제로 공시 성격만 1문장 작성.\n"
+        f"입력 -> 종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles[:3]}\n"
+        '출력 형식: {"reason":"...","temp_note":"...","flow_note":"..."}'
     )
     payload_obj = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": {"temperature": 0.1},
     }
 
     candidates = []
     for m in discovered_models + [
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
         "gemini-2.5-flash-lite",
     ]:
         if m and m not in candidates:
             candidates.append(m)
 
     errors = []
-    for model in candidates[:6]:
+    for model in candidates[:5]:
         try:
             status, raw = post_gemini_https(model, payload_obj)
             if status != 200:
@@ -180,72 +198,6 @@ def summarize_with_gemini(
             parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
             parsed = extract_json_object(text)
-            return (
-                {
-                    "reason": str(parsed.get("reason") or f"공시 {len(titles)}건 기준 요약"),
-                    "temp_note": str(parsed.get("temp_note") or f"온도 {temp}도"),
-                    "flow_note": str(parsed.get("flow_note") or "수급 데이터는 2차 연동 예정"),
-                },
-                f"OK:{model}",
-            )
-        except Exception as e:
-            errors.append(f"{model}:{type(e).__name__}")
 
-    err_summary = " | ".join(errors)[:200]
-    return (
-        {
-            "reason": f"AI fallback ({err_summary})",
-            "temp_note": f"최근 가격대 기준 온도 {temp}도",
-            "flow_note": "수급 데이터는 2차 연동 예정",
-        },
-        f"ERR:{err_summary}",
-    )
-
-
-def main():
-    discovered_models = list_available_models()
-    print(f"[감지된 모델] {discovered_models}")
-
-    results = []
-    statuses = []
-    for code, corp_code, name in STOCKS:
-        try:
-            closes, latest_price, flt_rt = fetch_prices_naver(code)
-            temp = calc_temp(closes)
-        except Exception as e:
-            print(f"[시세 실패] {name}: {e}")
-            closes, latest_price, flt_rt, temp = [], 0, "0", 50
-
-        try:
-            titles = fetch_dart_titles(corp_code)
-        except Exception as e:
-            print(f"[공시 실패] {name}: {e}")
-            titles = []
-
-        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
-        statuses.append(f"{name}:{ai_status}")
-        print(f"[AI 상태] {name}: {ai_status}")
-
-        results.append({
-            "code": code,
-            "name": name,
-            "price": latest_price,
-            "change_pct": flt_rt,
-            "temp": temp,
-            "titles": titles[:3],
-            "ai_status": ai_status,
-            **summary,
-        })
-
-    payload = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
-        "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
-        "ai_debug": " / ".join(statuses),
-        "items": results,
-    }
-    with open("data.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-if __name__ == "__main__":
-    main()
+            reason = str(parsed.get("reason") or f"공시 {len(titles)}건 기준 요약").strip()
+            temp_note = str(parsed.get("temp_note
