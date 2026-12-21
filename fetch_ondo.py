@@ -170,4 +170,4 @@ def list_available_models(timeout: int = 15) -> list[str]:
 
 
 def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple[int, str]:
-    host = "generativelanguage.googleapis.
+    host = "generativelanguage.googleapis.com"
