@@ -15,18 +15,44 @@ STOCKS = [
 ]
 
 
-def http_get_text(url: str, timeout: int = 15) -> str:
+def http_get_text(url: str, timeout: int = 15, headers: dict | None = None) -> str:
+    req_headers = {"User-Agent": "Mozilla/5.0"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers)
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")[:300]
+        body = e.read().decode("utf-8", errors="replace")[:250]
         raise RuntimeError(f"HTTP {e.code}: {body}") from e
 
 
-def fetch_prices(srtn_cd: str) -> list[dict]:
+def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
+    url = f"https://m.stock.naver.com/api/stock/{code}/basic"
+    data = json.loads(http_get_text(url))
+    price_str = str(data.get("closePrice", "0")).replace(",", "")
+    rate_str = str(data.get("fluctuationsRatio", "0"))
+    latest_price = int(float(price_str)) if price_str else 0
+
+    hist_url = f"https://api.finance.naver.com/siseJson.naver?symbol={code}&requestType=1&startTime=20261101&endTime=20261221&timeframe=day"
+    raw = http_get_text(hist_url).replace("'", '"')
+    closes = []
+    try:
+        rows = json.loads(raw)
+        for row in rows[1:]:
+            if isinstance(row, list) and len(row) > 4 and row[4] is not None:
+                closes.append(float(row[4]))
+    except Exception:
+        pass
+    if not closes and latest_price > 0:
+        closes = [float(latest_price)]
+    return closes, latest_price, rate_str
+
+
+def fetch_prices_data_go_kr(srtn_cd: str) -> tuple[list[float], int, str]:
     if not DATA_GO_KR_KEY:
-        raise RuntimeError("DATA_GO_KR_KEY 비어 있음")
+        raise RuntimeError("DATA_GO_KR_KEY 없음")
     base = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
     raw_key = urllib.parse.unquote(DATA_GO_KR_KEY)
     encoded_key = urllib.parse.quote(raw_key, safe="")
@@ -38,7 +64,11 @@ def fetch_prices(srtn_cd: str) -> list[dict]:
     items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
     if isinstance(items, dict):
         items = [items]
-    return list(reversed(items))
+    rows = list(reversed(items))
+    closes = [float(x["clpr"]) for x in rows if "clpr" in x]
+    latest_price = int(closes[-1]) if closes else 0
+    rate_str = str(rows[-1].get("fltRt", "0")) if rows else "0"
+    return closes, latest_price, rate_str
 
 
 def fetch_dart_titles(corp_code: str) -> list[str]:
@@ -64,7 +94,7 @@ def calc_temp(closes: list[float]) -> int:
 
 def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> dict:
     if not GEMINI_KEY:
-        raise RuntimeError("GEMINI_API_KEY 비어 있음")
+        raise RuntimeError("GEMINI_API_KEY 없음")
     prompt = (
         f"초보자도 이해할 한국 주식 요약만 JSON으로 답해. 매수/매도 권유 금지.\n"
         f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
@@ -87,9 +117,6 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
                 res = json.loads(r.read().decode("utf-8", errors="replace"))
             text = res["candidates"][0]["content"]["parts"][0]["text"]
             return json.loads(text)
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="replace")[:200]
-            last_err = RuntimeError(f"{model} HTTP {e.code}: {err_body}")
         except Exception as e:
             last_err = e
     raise last_err
@@ -98,15 +125,19 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
 def main():
     results = []
     for code, corp_code, name in STOCKS:
+        source = "data.go.kr"
         try:
-            price_rows = fetch_prices(code)
-            closes = [float(x["clpr"]) for x in price_rows if "clpr" in x]
-            latest_price = int(closes[-1]) if closes else 0
-            flt_rt = price_rows[-1].get("fltRt", "0") if price_rows else "0"
+            closes, latest_price, flt_rt = fetch_prices_data_go_kr(code)
             temp = calc_temp(closes)
         except Exception as e:
-            print(f"[시세 오류] {name}: {e}")
-            closes, latest_price, flt_rt, temp = [], 0, "0", 50
+            print(f"[시세 백업 전환] {name}: {e}")
+            source = "naver"
+            try:
+                closes, latest_price, flt_rt = fetch_prices_naver(code)
+                temp = calc_temp(closes)
+            except Exception as e2:
+                print(f"[시세 최종 실패] {name}: {e2}")
+                closes, latest_price, flt_rt, temp = [], 0, "0", 50
 
         try:
             titles = fetch_dart_titles(corp_code)
@@ -119,7 +150,7 @@ def main():
         except Exception as e:
             print(f"[AI 오류] {name}: {e}")
             summary = {
-                "reason": "최근 공시 및 시세 확인 필요",
+                "reason": f"최근 공시 {len(titles)}건 확인 기준({source})",
                 "temp_note": f"최근 가격대 기준 온도 {temp}도",
                 "flow_note": "수급 데이터는 2차 연동 예정",
             }
