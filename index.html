@@ -343,6 +343,59 @@
       pctEl.className = pct.startsWith("-") ? "down" : pct ? "up" : "";
     }
 
+    function getCode(it) {
+      return String(it.code || it.ticker || it.symbol || "").trim();
+    }
+
+    function getName(it) {
+      return String(it.name || it.stock_name || getCode(it)).trim();
+    }
+
+    function getTemp(it) {
+      const raw = it.temp ?? it.temperature ?? it.score ?? it.ondo ?? 50;
+      const n = Number(String(raw).replace(/°/g, ""));
+      return Number.isFinite(n) ? n : 50;
+    }
+
+    function getStatusText(it) {
+      const raw = it.status ?? it.state ?? it.label ?? it.signal ?? "";
+      return String(raw).trim();
+    }
+
+    function getChangeText(it) {
+      const raw = it.change_pct ?? it.changePct ?? it.pct ?? it.change ?? "";
+      if (raw === "" || raw == null) return "";
+      return formatPct(raw);
+    }
+
+    function getReasonText(it) {
+      const raw =
+        it.summary ??
+        it.reason ??
+        it.comment ??
+        it.desc ??
+        it.description ??
+        (Array.isArray(it.reasons) ? it.reasons[0] : "") ??
+        "";
+      return String(raw).trim();
+    }
+
+    function getDetailText(it) {
+      const raw = it.detail ?? it.analysis ?? it.note ?? it.memo ?? "";
+      return String(raw).trim();
+    }
+
+    function getReasonList(it) {
+      const arr = Array.isArray(it.reasons)
+        ? it.reasons
+        : Array.isArray(it.factors)
+          ? it.factors
+          : Array.isArray(it.bullets)
+            ? it.bullets
+            : [];
+      return arr.map((x) => String(x).trim()).filter(Boolean);
+    }
+
     function updateTabs() {
       document.getElementById("tabFav").textContent = `★ 즐겨찾기 (${favs.length})`;
       document.getElementById("tabAll").textContent = `전체 ${allItems.length}종목 보기`;
@@ -354,9 +407,9 @@
       const sort = document.getElementById("sort").value;
 
       let list = allItems.filter((it) => {
-        const code = String(it.code || "");
-        const name = String(it.name || "");
-        const t = Number(it.temp ?? 50);
+        const code = getCode(it);
+        const name = getName(it);
+        const t = getTemp(it);
 
         if (q) {
           return name.toLowerCase().includes(q) || code.toLowerCase().includes(q);
@@ -370,9 +423,9 @@
         return true;
       });
 
-      if (sort === "temp-desc") list.sort((a, b) => (b.temp ?? 0) - (a.temp ?? 0));
-      if (sort === "temp-asc") list.sort((a, b) => (a.temp ?? 0) - (b.temp ?? 0));
-      if (sort === "name") list.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+      if (sort === "temp-desc") list.sort((a, b) => getTemp(b) - getTemp(a));
+      if (sort === "temp-asc") list.sort((a, b) => getTemp(a) - getTemp(b));
+      if (sort === "name") list.sort((a, b) => getName(a).localeCompare(getName(b), "ko"));
 
       const grid = document.getElementById("grid");
       if (!list.length) {
@@ -381,12 +434,17 @@
       }
 
       grid.innerHTML = list.map((it) => {
-        const code = String(it.code || "");
-        const name = String(it.name || code);
-        const temp = Number(it.temp ?? 50);
+        const code = getCode(it);
+        const name = getName(it);
+        const temp = getTemp(it);
         const isFav = favs.includes(code);
         const color = tempColor(temp);
-        const reasons = Array.isArray(it.reasons) ? it.reasons : [];
+        const statusText = getStatusText(it);
+        const changeText = getChangeText(it);
+        const reasonText = getReasonText(it);
+        const detailText = getDetailText(it);
+        const reasons = getReasonList(it);
+
         return `
           <article class="card" onclick="this.classList.toggle('open')">
             <div class="row">
@@ -398,13 +456,13 @@
               <span class="temp" style="color:${color}">${temp}°</span>
             </div>
             <div class="sub">
-              <span>${it.status || ""}</span>
-              <span>${it.change_pct ? formatPct(it.change_pct) : ""}</span>
+              <span>${statusText}</span>
+              <span>${changeText}</span>
             </div>
             <div class="bar"><i style="width:${Math.max(0, Math.min(100, temp))}%;background:${color}"></i></div>
-            <div class="reason">${it.summary || ""}</div>
+            <div class="reason">${reasonText}</div>
             <div class="details">
-              <p>${it.detail || ""}</p>
+              ${detailText ? `<p>${detailText}</p>` : ""}
               ${reasons.length ? `<ul>${reasons.map((r) => `<li>${r}</li>`).join("")}</ul>` : ""}
             </div>
           </article>
@@ -418,12 +476,17 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
-        allItems = Array.isArray(data.items) ? data.items : [];
+        allItems = Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data.stocks)
+            ? data.stocks
+            : [];
+
         document.getElementById("updatedAt").textContent = data.updated_at ? `기준 ${data.updated_at}` : "";
-        document.getElementById("weather").textContent = data.market_weather || "";
+        document.getElementById("weather").textContent = data.market_weather || data.weather || "";
 
         const avg = data.avg_temp ?? (allItems.length
-          ? Math.round(allItems.reduce((acc, x) => acc + Number(x.temp ?? 50), 0) / allItems.length)
+          ? Math.round(allItems.reduce((acc, x) => acc + getTemp(x), 0) / allItems.length)
           : 50);
         document.getElementById("avgTemp").textContent = `${avg}°`;
 
