@@ -35,7 +35,14 @@ def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
     rate_str = str(data.get("fluctuationsRatio", "0"))
     latest_price = int(float(price_str)) if price_str else 0
 
-    hist_url = f"https://api.finance.naver.com/siseJson.naver?symbol={code}&requestType=1&startTime=20261101&endTime=20261221&timeframe=day"
+    end_dt = datetime.now()
+    start_dt = end_dt - timedelta(days=60)
+    hist_url = (
+        f"https://api.finance.naver.com/siseJson.naver"
+        f"?symbol={code}&requestType=1"
+        f"&startTime={start_dt.strftime('%Y%m%d')}"
+        f"&endTime={end_dt.strftime('%Y%m%d')}&timeframe=day"
+    )
     raw = http_get_text(hist_url).replace("'", '"')
     closes = []
     try:
@@ -92,6 +99,24 @@ def calc_temp(closes: list[float]) -> int:
     return max(0, min(100, round((closes[-1] - low) / (high - low) * 100)))
 
 
+def list_gemini_models() -> list[str]:
+    if not GEMINI_KEY:
+        return []
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_KEY}"
+    try:
+        data = json.loads(http_get_text(url))
+        models = []
+        for m in data.get("models", []):
+            if "generateContent" in m.get("supportedGenerationMethods", []):
+                name = m.get("name", "").replace("models/", "")
+                if name:
+                    models.append(name)
+        return models
+    except Exception as e:
+        print(f"[모델목록 오류]: {e}")
+        return []
+
+
 def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> dict:
     if not GEMINI_KEY:
         raise RuntimeError("GEMINI_API_KEY 없음")
@@ -100,9 +125,14 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
         f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
         '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
     )
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"]
+    discovered = list_gemini_models()
+    candidates = []
+    for m in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"] + discovered:
+        if m not in candidates:
+            candidates.append(m)
+
     last_err = None
-    for model in models:
+    for model in candidates[:5]:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={GEMINI_KEY}"
@@ -118,61 +148,5 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
             text = res["candidates"][0]["content"]["parts"][0]["text"]
             return json.loads(text)
         except Exception as e:
-            last_err = e
-    raise last_err
-
-
-def main():
-    results = []
-    for code, corp_code, name in STOCKS:
-        source = "data.go.kr"
-        try:
-            closes, latest_price, flt_rt = fetch_prices_data_go_kr(code)
-            temp = calc_temp(closes)
-        except Exception as e:
-            print(f"[시세 백업 전환] {name}: {e}")
-            source = "naver"
-            try:
-                closes, latest_price, flt_rt = fetch_prices_naver(code)
-                temp = calc_temp(closes)
-            except Exception as e2:
-                print(f"[시세 최종 실패] {name}: {e2}")
-                closes, latest_price, flt_rt, temp = [], 0, "0", 50
-
-        try:
-            titles = fetch_dart_titles(corp_code)
-        except Exception as e:
-            print(f"[공시 오류] {name}: {e}")
-            titles = []
-
-        try:
-            summary = summarize_with_gemini(name, temp, closes, titles)
-        except Exception as e:
-            print(f"[AI 오류] {name}: {e}")
-            summary = {
-                "reason": f"최근 공시 {len(titles)}건 확인 기준({source})",
-                "temp_note": f"최근 가격대 기준 온도 {temp}도",
-                "flow_note": "수급 데이터는 2차 연동 예정",
-            }
-
-        results.append({
-            "code": code,
-            "name": name,
-            "price": latest_price,
-            "change_pct": flt_rt,
-            "temp": temp,
-            "titles": titles[:3],
-            **summary,
-        })
-
-    payload = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
-        "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
-        "items": results,
-    }
-    with open("data.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-if __name__ == "__main__":
-    main()
+            last_err = RuntimeError(f"{model}: {e}")
+    raise last_err or Runtime
