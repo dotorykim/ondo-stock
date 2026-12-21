@@ -4,28 +4,32 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
-GEMINI_KEY = os.environ["GEMINI_API_KEY"]
-DART_KEY = os.environ["DART_API_KEY"]
-DATA_GO_KR_KEY = os.environ["DATA_GO_KR_KEY"]
+GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
+DART_KEY = os.environ["DART_API_KEY"].strip()
+DATA_GO_KR_KEY = os.environ["DATA_GO_KR_KEY"].strip()
 
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
     ("000660", "00164779", "SK하이닉스"),
 ]
 
+
 def fetch_prices(srtn_cd: str) -> list[dict]:
     base = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
-    params = urllib.parse.urlencode({
-        "serviceKey": DATA_GO_KR_KEY,
-        "resultType": "json",
-        "numOfRows": 20,
-        "pageNo": 1,
-        "likeSrtnCd": srtn_cd,
-    })
-    with urllib.request.urlopen(f"{base}?{params}", timeout=15) as r:
+    # 이미 %가 들어간 인코딩 키면 한 번 풀어서 중복 인코딩 방지
+    raw_key = urllib.parse.unquote(DATA_GO_KR_KEY)
+    encoded_key = urllib.parse.quote(raw_key, safe="")
+    query = (
+        f"serviceKey={encoded_key}&resultType=json&numOfRows=20&pageNo=1"
+        f"&likeSrtnCd={urllib.parse.quote(srtn_cd)}"
+    )
+    with urllib.request.urlopen(f"{base}?{query}", timeout=15) as r:
         data = json.loads(r.read().decode("utf-8"))
     items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
+    if isinstance(items, dict):
+        items = [items]
     return list(reversed(items))
+
 
 def fetch_dart_titles(corp_code: str) -> list[str]:
     bgn_de = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
@@ -37,6 +41,7 @@ def fetch_dart_titles(corp_code: str) -> list[str]:
         data = json.loads(r.read().decode("utf-8"))
     return [row["report_nm"] for row in data.get("list", [])]
 
+
 def calc_temp(closes: list[float]) -> int:
     if len(closes) < 2:
         return 50
@@ -45,24 +50,33 @@ def calc_temp(closes: list[float]) -> int:
         return 50
     return max(0, min(100, round((closes[-1] - low) / (high - low) * 100)))
 
+
 def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> dict:
     prompt = (
         f"초보자도 이해할 한국 주식 요약만 JSON으로 답해. 매수/매도 권유 금지.\n"
         f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
         '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
     )
-    endpoint = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
-    )
-    body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }).encode("utf-8")
-    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        res = json.loads(r.read().decode("utf-8"))
-    return json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+    last_err = None
+    for model in models:
+        endpoint = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={GEMINI_KEY}"
+        )
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }).encode("utf-8")
+        req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                res = json.loads(r.read().decode("utf-8"))
+            return json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+        except Exception as e:
+            last_err = e
+    raise last_err
+
 
 def main():
     results = []
@@ -110,6 +124,7 @@ def main():
     }
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+
 
 if __name__ == "__main__":
     main()
