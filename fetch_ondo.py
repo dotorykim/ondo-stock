@@ -1,13 +1,11 @@
 import json
 import os
 import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 DART_KEY = os.environ.get("DART_API_KEY", "").strip()
-DATA_GO_KR_KEY = os.environ.get("DATA_GO_KR_KEY", "").strip()
 
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
@@ -111,18 +109,19 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
     errors = []
 
     for model in models:
-        url = (
-            "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
-            f"{model}:generateContent?key={GEMINI_KEY}"
-        )
+        base_url = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
+        endpoint = f"{base_url}{model}:generateContent"
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2},
         }).encode("utf-8")
         req = urllib.request.Request(
-            url,
+            endpoint,
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": GEMINI_KEY,
+            },
             method="POST",
         )
         try:
@@ -139,10 +138,13 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
                 },
                 f"OK:{model}",
             )
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")[:120]
+            errors.append(f"{model}=HTTP {e.code} {err_body}")
         except Exception as e:
-            errors.append(f"{model}={str(e)[:80]}")
+            errors.append(f"{model}={str(e)[:100]}")
 
-    err_summary = " | ".join(errors)[:180]
+    err_summary = " | ".join(errors)[:220]
     return (
         {
             "reason": f"AI fallback ({err_summary})",
