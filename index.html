@@ -335,6 +335,11 @@
       return cleaned.startsWith("-") ? `${cleaned}%` : `+${cleaned}%`;
     }
 
+    function formatPrice(raw) {
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? `${n.toLocaleString("ko-KR")}원` : "";
+    }
+
     function setIndex(valEl, pctEl, obj) {
       const val = obj && obj.value != null ? String(obj.value).trim() : "-";
       valEl.textContent = val || "-";
@@ -358,42 +363,23 @@
     }
 
     function getStatusText(it) {
-      const raw = it.status ?? it.state ?? it.label ?? it.signal ?? "";
-      return String(raw).trim();
+      const parts = [];
+      const priceText = formatPrice(it.price);
+      const pctText = formatPct(it.change_pct);
+      if (priceText) parts.push(priceText);
+      if (pctText) parts.push(pctText);
+      const label = String(it.temp_label || it.status || it.state || "").trim();
+      if (label) parts.push(label);
+      return parts.join(" · ");
     }
 
-    function getChangeText(it) {
-      const raw = it.change_pct ?? it.changePct ?? it.pct ?? it.change ?? "";
-      if (raw === "" || raw == null) return "";
-      return formatPct(raw);
-    }
-
-    function getReasonText(it) {
-      const raw =
-        it.summary ??
-        it.reason ??
-        it.comment ??
-        it.desc ??
-        it.description ??
-        (Array.isArray(it.reasons) ? it.reasons[0] : "") ??
-        "";
-      return String(raw).trim();
-    }
-
-    function getDetailText(it) {
-      const raw = it.detail ?? it.analysis ?? it.note ?? it.memo ?? "";
-      return String(raw).trim();
-    }
-
-    function getReasonList(it) {
-      const arr = Array.isArray(it.reasons)
-        ? it.reasons
-        : Array.isArray(it.factors)
-          ? it.factors
-          : Array.isArray(it.bullets)
-            ? it.bullets
-            : [];
-      return arr.map((x) => String(x).trim()).filter(Boolean);
+    function getClosesStats(closes) {
+      if (!Array.isArray(closes) || closes.length < 2) return "";
+      const nums = closes.map(Number).filter(Number.isFinite);
+      if (nums.length < 2) return "";
+      const min = Math.min(...nums);
+      const max = Math.max(...nums);
+      return `60일 종가 범위: ${min.toLocaleString("ko-KR")}원 ~ ${max.toLocaleString("ko-KR")}원 (${nums.length}일)`;
     }
 
     function updateTabs() {
@@ -440,10 +426,11 @@
         const isFav = favs.includes(code);
         const color = tempColor(temp);
         const statusText = getStatusText(it);
-        const changeText = getChangeText(it);
-        const reasonText = getReasonText(it);
-        const detailText = getDetailText(it);
-        const reasons = getReasonList(it);
+        const reasonText = String(it.summary || it.reason || "").trim();
+        const disclosures = Array.isArray(it.disclosures)
+          ? it.disclosures.map((d) => String(d).trim()).filter(Boolean)
+          : [];
+        const closesStat = getClosesStats(it.closes_60d);
 
         return `
           <article class="card" onclick="this.classList.toggle('open')">
@@ -457,13 +444,12 @@
             </div>
             <div class="sub">
               <span>${statusText}</span>
-              <span>${changeText}</span>
             </div>
             <div class="bar"><i style="width:${Math.max(0, Math.min(100, temp))}%;background:${color}"></i></div>
             <div class="reason">${reasonText}</div>
             <div class="details">
-              ${detailText ? `<p>${detailText}</p>` : ""}
-              ${reasons.length ? `<ul>${reasons.map((r) => `<li>${r}</li>`).join("")}</ul>` : ""}
+              ${closesStat ? `<p>${closesStat}</p>` : ""}
+              ${disclosures.length ? `<ul>${disclosures.map((d) => `<li>${d}</li>`).join("")}</ul>` : ""}
             </div>
           </article>
         `;
