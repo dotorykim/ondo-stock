@@ -1,35 +1,38 @@
 {
-  "updated_at": "2026-12-21 07:44 KST",
+  "updated_at": "2026-12-21 08:00 KST",
   "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
+  "ai_debug": "삼성전자:ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http / SK하이닉스:ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http",
   "items": [
     {
       "code": "005930",
       "name": "삼성전자",
-      "price": 185300,
-      "change_pct": "4.04",
-      "temp": 29,
+      "price": 185000,
+      "change_pct": "3.87",
+      "temp": 23,
       "titles": [
         "주식등의대량보유상황보고서(일반)",
         "임원ㆍ주요주주특정증권등소유상황보고서",
         "최대주주등소유주식변동신고서              "
       ],
-      "reason": "최근 공시 5건 확인 기준(naver)",
-      "temp_note": "최근 가격대 기준 온도 29도",
+      "ai_status": "ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http",
+      "reason": "AI fallback (gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http)",
+      "temp_note": "최근 가격대 기준 온도 23도",
       "flow_note": "수급 데이터는 2차 연동 예정"
     },
     {
       "code": "000660",
       "name": "SK하이닉스",
-      "price": 1245000,
-      "change_pct": "1.63",
-      "temp": 50,
+      "price": 1244000,
+      "change_pct": "1.55",
+      "temp": 46,
       "titles": [
         "임원ㆍ주요주주특정증권등소유상황보고서",
         "임원ㆍ주요주주특정증권등소유상황보고서",
         "임원ㆍ주요주주특정증권등소유상황보고서"
       ],
-      "reason": "최근 공시 5건 확인 기준(naver)",
-      "temp_note": "최근 가격대 기준 온도 50도",
+      "ai_status": "ERR:gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http",
+      "reason": "AI fallback (gemini-2.5-flash=<urlopen error unknown url type: [https> | gemini-2.5-flash-lite=<urlopen error unknown url type: [https> | gemini-2.0-flash=<urlopen error unknown url type: [http)",
+      "temp_note": "최근 가격대 기준 온도 46도",
       "flow_note": "수급 데이터는 2차 연동 예정"
     }
   ]
