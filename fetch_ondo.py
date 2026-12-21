@@ -243,4 +243,38 @@ def main():
             temp = calc_temp(closes)
         except Exception as e:
             print(f"[시세 실패] {name}: {e}")
-            closes, latest_price, flt
+            closes, latest_price, flt_rt, temp = [], 0, "0", 50
+
+        try:
+            titles = fetch_dart_titles(corp_code)
+        except Exception as e:
+            print(f"[공시 실패] {name}: {e}")
+            titles = []
+
+        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
+        statuses.append(f"{name}:{ai_status}")
+        print(f"[AI 상태] {name}: {ai_status}")
+
+        results.append({
+            "code": code,
+            "name": name,
+            "price": latest_price,
+            "change_pct": flt_rt,
+            "temp": temp,
+            "titles": titles[:3],
+            "ai_status": ai_status,
+            **summary,
+        })
+
+    payload = {
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
+        "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
+        "ai_debug": " / ".join(statuses),
+        "items": results,
+    }
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    main()
