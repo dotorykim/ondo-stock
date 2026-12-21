@@ -4,7 +4,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
 DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
@@ -291,9 +291,9 @@ def main():
             "titles": titles[:3],
             **summary,
         })
-
+kst_now = datetime.now(timezone(timedelta(hours=9)))
     payload = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M KST"),
+        "updated_at": kst_now.strftime("%Y-%m-%d %H:%M KST"),
         "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
         "items": results,
     }
