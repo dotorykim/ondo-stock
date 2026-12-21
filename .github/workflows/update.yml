@@ -34,4 +34,5 @@ jobs:
           git config user.email "ondo-bot@users.noreply.github.com"
           git add data.json
           git commit -m "chore: update data.json" || echo "No changes to commit"
-          git push
+          git pull --rebase origin main
+             git push
