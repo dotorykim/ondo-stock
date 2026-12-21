@@ -1,12 +1,13 @@
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
-GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
-DART_KEY = os.environ["DART_API_KEY"].strip()
-DATA_GO_KR_KEY = os.environ["DATA_GO_KR_KEY"].strip()
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+DART_KEY = os.environ.get("DART_API_KEY", "").strip()
+DATA_GO_KR_KEY = os.environ.get("DATA_GO_KR_KEY", "").strip()
 
 STOCKS = [
     ("005930", "00126380", "삼성전자"),
@@ -14,17 +15,26 @@ STOCKS = [
 ]
 
 
+def http_get_text(url: str, timeout: int = 15) -> str:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"HTTP {e.code}: {body}") from e
+
+
 def fetch_prices(srtn_cd: str) -> list[dict]:
+    if not DATA_GO_KR_KEY:
+        raise RuntimeError("DATA_GO_KR_KEY 비어 있음")
     base = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
-    # 이미 %가 들어간 인코딩 키면 한 번 풀어서 중복 인코딩 방지
     raw_key = urllib.parse.unquote(DATA_GO_KR_KEY)
     encoded_key = urllib.parse.quote(raw_key, safe="")
-    query = (
-        f"serviceKey={encoded_key}&resultType=json&numOfRows=20&pageNo=1"
+    url = (
+        f"{base}?serviceKey={encoded_key}&resultType=json&numOfRows=20&pageNo=1"
         f"&likeSrtnCd={urllib.parse.quote(srtn_cd)}"
     )
-    with urllib.request.urlopen(f"{base}?{query}", timeout=15) as r:
-        data = json.loads(r.read().decode("utf-8"))
+    data = json.loads(http_get_text(url))
     items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
     if isinstance(items, dict):
         items = [items]
@@ -32,13 +42,14 @@ def fetch_prices(srtn_cd: str) -> list[dict]:
 
 
 def fetch_dart_titles(corp_code: str) -> list[str]:
+    if not DART_KEY:
+        return []
     bgn_de = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
     url = (
         f"https://opendart.fss.or.kr/api/list.json"
         f"?crtfc_key={DART_KEY}&corp_code={corp_code}&bgn_de={bgn_de}&page_count=5"
     )
-    with urllib.request.urlopen(url, timeout=15) as r:
-        data = json.loads(r.read().decode("utf-8"))
+    data = json.loads(http_get_text(url))
     return [row["report_nm"] for row in data.get("list", [])]
 
 
@@ -52,15 +63,17 @@ def calc_temp(closes: list[float]) -> int:
 
 
 def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> dict:
+    if not GEMINI_KEY:
+        raise RuntimeError("GEMINI_API_KEY 비어 있음")
     prompt = (
         f"초보자도 이해할 한국 주식 요약만 JSON으로 답해. 매수/매도 권유 금지.\n"
         f"종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles}\n"
         '{"reason":"1줄","temp_note":"1줄","flow_note":"1줄"}'
     )
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"]
     last_err = None
     for model in models:
-        endpoint = (
+        url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={GEMINI_KEY}"
         )
@@ -68,11 +81,15 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json"},
         }).encode("utf-8")
-        req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
-                res = json.loads(r.read().decode("utf-8"))
-            return json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+                res = json.loads(r.read().decode("utf-8", errors="replace"))
+            text = res["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")[:200]
+            last_err = RuntimeError(f"{model} HTTP {e.code}: {err_body}")
         except Exception as e:
             last_err = e
     raise last_err
