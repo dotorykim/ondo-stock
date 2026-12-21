@@ -87,6 +87,32 @@ def extract_json_object(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def list_available_models(timeout: int = 15) -> list[str]:
+    if not GEMINI_KEY:
+        return []
+    host = "generativelanguage.googleapis.com"
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("GET", "/v1beta/models", headers={"x-goog-api-key": GEMINI_KEY})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return []
+        raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        found = []
+        for m in data.get("models", []):
+            methods = m.get("supportedGenerationMethods", [])
+            if "generateContent" in methods:
+                name = str(m.get("name", "")).replace("models/", "")
+                if "flash" in name and name not in found:
+                    found.append(name)
+        return found[:4]
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
 def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple[int, str]:
     host = "generativelanguage.googleapis.com"
     path = f"/v1beta/models/{model}:generateContent"
@@ -106,7 +132,13 @@ def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple
         conn.close()
 
 
-def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: list[str]) -> tuple[dict, str]:
+def summarize_with_gemini(
+    name: str,
+    temp: int,
+    closes: list[float],
+    titles: list[str],
+    discovered_models: list[str],
+) -> tuple[dict, str]:
     if not GEMINI_KEY:
         return (
             {
@@ -126,14 +158,23 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2},
     }
-    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
-    errors = []
 
-    for model in models:
+    candidates = []
+    for m in discovered_models + [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
+    ]:
+        if m and m not in candidates:
+            candidates.append(m)
+
+    errors = []
+    for model in candidates[:6]:
         try:
             status, raw = post_gemini_https(model, payload_obj)
             if status != 200:
-                errors.append(f"{model}:HTTP_{status}:{raw[:100]}")
+                errors.append(f"{model}:HTTP_{status}")
                 continue
             res = json.loads(raw)
             parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -148,9 +189,9 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
                 f"OK:{model}",
             )
         except Exception as e:
-            errors.append(f"{model}:{type(e).__name__}:{str(e)[:90]}")
+            errors.append(f"{model}:{type(e).__name__}")
 
-    err_summary = " | ".join(errors)[:240]
+    err_summary = " | ".join(errors)[:200]
     return (
         {
             "reason": f"AI fallback ({err_summary})",
@@ -162,6 +203,9 @@ def summarize_with_gemini(name: str, temp: int, closes: list[float], titles: lis
 
 
 def main():
+    discovered_models = list_available_models()
+    print(f"[감지된 모델] {discovered_models}")
+
     results = []
     statuses = []
     for code, corp_code, name in STOCKS:
@@ -178,7 +222,7 @@ def main():
             print(f"[공시 실패] {name}: {e}")
             titles = []
 
-        summary, ai_status = summarize_with_gemini(name, temp, closes, titles)
+        summary, ai_status = summarize_with_gemini(name, temp, closes, titles, discovered_models)
         statuses.append(f"{name}:{ai_status}")
         print(f"[AI 상태] {name}: {ai_status}")
 
