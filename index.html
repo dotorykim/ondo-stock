@@ -3,38 +3,92 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ondo Stock</title>
+  <title>Ondo Stock · Winter Edition</title>
   <style>
     :root {
-      --bg: #0f141b;
-      --surface: #171f2a;
-      --surface-2: #1e2938;
-      --text: #eef3f8;
-      --muted: #94a3b8;
-      --line: rgba(255, 255, 255, 0.08);
-      --cold: #38bdf8;
-      --mid: #eab308;
-      --hot: #f97316;
-      --star: #facc15;
+      --bg: #0c1f1a;
+      --bg-deep: #081512;
+      --surface: rgba(248, 250, 247, 0.96);
+      --surface-2: #edf3ee;
+      --text: #162620;
+      --muted: #546b62;
+      --line: rgba(22, 78, 59, 0.14);
+      --pine: #165b43;
+      --crimson: #c83e37;
+      --gold: #d4a024;
+      --cold: #0284c7;
+      --mid: #d97706;
+      --hot: #dc2626;
+      --star: #eab308;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      background:
+        radial-gradient(circle at 15% 0%, rgba(200, 62, 55, 0.24), transparent 45%),
+        radial-gradient(circle at 85% 10%, rgba(45, 140, 105, 0.28), transparent 50%),
+        linear-gradient(180deg, var(--bg) 0%, var(--bg-deep) 100%);
+      color: #f4f8f5;
       line-height: 1.45;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: hidden;
     }
-    .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; }
+    .snow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-image:
+        radial-gradient(2px 2px at 12% 18%, rgba(255,255,255,0.75) 50%, transparent 51%),
+        radial-gradient(3px 3px at 34% 8%, rgba(255,255,255,0.55) 50%, transparent 51%),
+        radial-gradient(2px 2px at 58% 26%, rgba(255,255,255,0.7) 50%, transparent 51%),
+        radial-gradient(3px 3px at 81% 14%, rgba(255,255,255,0.6) 50%, transparent 51%),
+        radial-gradient(2px 2px at 92% 42%, rgba(255,255,255,0.5) 50%, transparent 51%);
+      background-size: 260px 260px;
+      animation: snowFall 14s linear infinite;
+    }
+    @keyframes snowFall {
+      from { background-position: 0 0, 0 0, 0 0, 0 0, 0 0; }
+      to { background-position: 40px 260px, -30px 260px, 25px 260px, -45px 260px, 20px 260px; }
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; position: relative; z-index: 1; }
     .hero {
       background: var(--surface);
+      color: var(--text);
       border: 1px solid var(--line);
-      border-radius: 16px;
-      padding: 16px;
+      border-radius: 20px;
+      padding: 18px;
       margin-bottom: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+      position: relative;
+      overflow: hidden;
     }
-    .hero-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
-    .title { font-size: 20px; font-weight: 700; margin: 0; }
+    .hero::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 6px;
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--crimson) 0 12px,
+        #fff 12px 24px,
+        var(--pine) 24px 36px,
+        #fff 36px 48px
+      );
+    }
+    .hero-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; padding-top: 4px; }
+    .title { font-size: 21px; font-weight: 800; margin: 0; display: flex; align-items: center; gap: 8px; }
+    .badge-xmas {
+      font-size: 11px;
+      font-weight: 700;
+      background: #fde8e7;
+      color: var(--crimson);
+      border: 1px solid rgba(200, 62, 55, 0.25);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
     .meta { color: var(--muted); font-size: 12px; }
     .indices { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
     .idx-chip {
@@ -48,67 +102,31 @@
       align-items: baseline;
     }
     .idx-chip strong { font-size: 14px; font-variant-numeric: tabular-nums; }
-    .edit-idx-btn {
-      background: transparent;
-      border: 1px solid var(--line);
-      color: var(--muted);
-      border-radius: 10px;
-      padding: 7px 10px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .edit-idx-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.25); }
-    .idx-editor {
-      display: none;
-      margin-top: 10px;
-      padding: 12px;
-      background: var(--surface-2);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-    .idx-editor.open { display: flex; }
-    .idx-editor input {
-      flex: 0 1 130px;
-      min-width: 100px;
-      padding: 7px 10px;
-      font-size: 13px;
-    }
-    .btn-sm {
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-ghost {
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .up { color: #f87171; }
-    .down { color: #38bdf8; }
-    .weather { margin: 10px 0 0; font-size: 14px; color: #cbd5e1; }
+    .up { color: var(--crimson); font-weight: 700; }
+    .down { color: var(--cold); font-weight: 700; }
+    .weather { margin: 10px 0 0; font-size: 14px; color: #263d34; }
     .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
     .tab, .pill {
       background: var(--surface-2);
       border: 1px solid var(--line);
       border-radius: 999px;
-      padding: 6px 12px;
+      padding: 7px 14px;
       font-size: 12px;
       cursor: pointer;
       color: var(--text);
+      font-weight: 600;
+      transition: all 0.15s ease;
     }
-    .tab.active, .pill.active { border-color: #fff; font-weight: 700; }
+    .tab.active {
+      background: var(--pine);
+      color: #fff;
+      border-color: var(--pine);
+    }
+    .pill.active {
+      background: var(--crimson);
+      color: #fff;
+      border-color: var(--crimson);
+    }
     .controls {
       display: flex;
       gap: 8px;
@@ -120,8 +138,8 @@
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 9px 12px;
+      border-radius: 12px;
+      padding: 10px 12px;
       font-size: 14px;
     }
     input { flex: 1; min-width: 190px; }
@@ -133,43 +151,45 @@
     }
     .card {
       background: var(--surface);
+      color: var(--text);
       border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 14px;
+      border-radius: 16px;
+      padding: 15px;
       cursor: pointer;
-      transition: transform 0.12s ease, border-color 0.12s ease;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
     }
-    .card:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.22); }
+    .card:hover { transform: translateY(-2px); box-shadow: 0 12px 24px rgba(0, 0, 0, 0.26); }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .name-wrap { display: flex; align-items: center; gap: 6px; }
     .star-btn {
       background: none;
       border: none;
-      color: var(--muted);
-      font-size: 16px;
+      color: #9bb0a7;
+      font-size: 17px;
       cursor: pointer;
       padding: 0;
       line-height: 1;
     }
-    .star-btn.active { color: var(--star); }
-    .name { font-weight: 700; font-size: 15px; }
+    .star-btn.active { color: var(--star); text-shadow: 0 0 8px rgba(234, 179, 8, 0.45); }
+    .name { font-weight: 800; font-size: 15px; }
     .code { color: var(--muted); font-size: 12px; }
     .temp { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .sub { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: var(--muted); }
     .bar {
-      height: 6px;
+      height: 7px;
       border-radius: 999px;
-      background: var(--surface-2);
+      background: #dce7e0;
       overflow: hidden;
       margin: 10px 0;
     }
     .bar > i { display: block; height: 100%; border-radius: 999px; }
-    .reason { font-size: 13px; color: #dbe4ee; }
+    .reason { font-size: 13px; color: #243931; }
     .details {
       display: none;
       margin-top: 10px;
       padding-top: 10px;
-      border-top: 1px solid var(--line);
+      border-top: 1px dashed var(--line);
       font-size: 12px;
       color: var(--muted);
     }
@@ -177,37 +197,29 @@
     .details p { margin: 0 0 6px; }
     .details ul { margin: 4px 0 0; padding-left: 16px; }
     .empty {
-      background: var(--surface);
-      border: 1px dashed var(--line);
-      border-radius: 14px;
+      background: rgba(248, 250, 247, 0.92);
+      color: var(--muted);
+      border: 1px dashed rgba(255,255,255,0.35);
+      border-radius: 16px;
       padding: 24px;
       text-align: center;
-      color: var(--muted);
       grid-column: 1 / -1;
     }
-    .disc { margin-top: 18px; font-size: 12px; color: var(--muted); text-align: center; }
+    .disc { margin-top: 18px; font-size: 12px; color: rgba(244, 248, 245, 0.72); text-align: center; }
   </style>
 </head>
 <body>
+  <div class="snow" aria-hidden="true"></div>
   <div class="wrap">
     <section class="hero">
       <div class="hero-top">
-        <h1 class="title">Ondo Stock</h1>
+        <h1 class="title">🎄 Ondo Stock <span class="badge-xmas">WINTER</span></h1>
         <span class="meta" id="updatedAt">불러오는 중...</span>
       </div>
       <div class="indices">
         <div class="idx-chip"><span>평균 온도</span><strong id="avgTemp">-</strong></div>
         <div class="idx-chip"><span>KOSPI</span><strong id="kospiVal">-</strong><span id="kospiPct"></span></div>
         <div class="idx-chip"><span>KOSDAQ</span><strong id="kosdaqVal">-</strong><span id="kosdaqPct"></span></div>
-        <button class="edit-idx-btn" type="button" id="toggleIdxEditor">지수 입력</button>
-      </div>
-      <div class="idx-editor" id="idxEditor">
-        <input id="inKospiVal" type="text" placeholder="KOSPI (예: 2,480.12)" />
-        <input id="inKospiPct" type="text" placeholder="등락률 (예: +0.45%)" />
-        <input id="inKosdaqVal" type="text" placeholder="KOSDAQ (예: 692.34)" />
-        <input id="inKosdaqPct" type="text" placeholder="등락률 (예: -0.18%)" />
-        <button class="btn-sm" type="button" id="saveIdxBtn">저장</button>
-        <button class="btn-ghost" type="button" id="resetIdxBtn">자동값 복귀</button>
       </div>
       <p class="weather" id="weather"></p>
       <div class="nav-tabs">
@@ -239,11 +251,9 @@
 
   <script>
     const FAV_KEY = "ondo_fav_codes_v1";
-    const IDX_KEY = "ondo_manual_indices_v1";
     const DEFAULT_FAVS = ["005930", "000660", "005380", "000270"];
 
     let allItems = [];
-    let serverIndices = { kospi: null, kosdaq: null };
     let currentView = "fav";
     let currentBand = "all";
     let favs = loadFavs();
@@ -261,23 +271,6 @@
 
     function saveFavs() {
       try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch {}
-    }
-
-    function loadManualIndices() {
-      try {
-        const raw = localStorage.getItem(IDX_KEY);
-        return raw ? JSON.parse(raw) : null;
-      } catch {
-        return null;
-      }
-    }
-
-    function saveManualIndices(obj) {
-      try { localStorage.setItem(IDX_KEY, JSON.stringify(obj)); } catch {}
-    }
-
-    function clearManualIndices() {
-      try { localStorage.removeItem(IDX_KEY); } catch {}
     }
 
     function toggleFav(code, e) {
@@ -302,16 +295,8 @@
       pctEl.className = pct.startsWith("-") ? "down" : pct ? "up" : "";
     }
 
-    function renderIndices() {
-      const manual = loadManualIndices();
-      const kospi = (manual && manual.kospi) || serverIndices.kospi;
-      const kosdaq = (manual && manual.kosdaq) || serverIndices.kosdaq;
-      setIndex(document.getElementById("kospiVal"), document.getElementById("kospiPct"), kospi);
-      setIndex(document.getElementById("kosdaqVal"), document.getElementById("kosdaqPct"), kosdaq);
-    }
-
     function updateTabs() {
-      document.getElementById("tabFav").textContent = `즐겨찾기 (${favs.length})`;
+      document.getElementById("tabFav").textContent = `★ 즐겨찾기 (${favs.length})`;
       document.getElementById("tabAll").textContent = `전체 ${allItems.length}종목 보기`;
       document.getElementById("bandFilters").style.display = currentView === "all" ? "flex" : "none";
     }
@@ -386,11 +371,6 @@
       const data = await res.json();
 
       allItems = Array.isArray(data.items) ? data.items : [];
-      serverIndices = {
-        kospi: data.kospi || null,
-        kosdaq: data.kosdaq || null
-      };
-
       document.getElementById("updatedAt").textContent = data.updated_at || "";
       document.getElementById("weather").textContent = data.market_weather || "";
 
@@ -399,43 +379,12 @@
         : 50;
       document.getElementById("avgTemp").textContent = `${avg}°`;
 
-      renderIndices();
+      setIndex(document.getElementById("kospiVal"), document.getElementById("kospiPct"), data.kospi);
+      setIndex(document.getElementById("kosdaqVal"), document.getElementById("kosdaqPct"), data.kosdaq);
+
       updateTabs();
       render();
     }
-
-    document.getElementById("toggleIdxEditor").addEventListener("click", () => {
-      const ed = document.getElementById("idxEditor");
-      const manual = loadManualIndices();
-      const k = (manual && manual.kospi) || serverIndices.kospi || {};
-      const q = (manual && manual.kosdaq) || serverIndices.kosdaq || {};
-      document.getElementById("inKospiVal").value = k.value || "";
-      document.getElementById("inKospiPct").value = k.change_pct || "";
-      document.getElementById("inKosdaqVal").value = q.value || "";
-      document.getElementById("inKosdaqPct").value = q.change_pct || "";
-      ed.classList.toggle("open");
-    });
-
-    document.getElementById("saveIdxBtn").addEventListener("click", () => {
-      saveManualIndices({
-        kospi: {
-          value: document.getElementById("inKospiVal").value.trim(),
-          change_pct: document.getElementById("inKospiPct").value.trim()
-        },
-        kosdaq: {
-          value: document.getElementById("inKosdaqVal").value.trim(),
-          change_pct: document.getElementById("inKosdaqPct").value.trim()
-        }
-      });
-      renderIndices();
-      document.getElementById("idxEditor").classList.remove("open");
-    });
-
-    document.getElementById("resetIdxBtn").addEventListener("click", () => {
-      clearManualIndices();
-      renderIndices();
-      document.getElementById("idxEditor").classList.remove("open");
-    });
 
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.addEventListener("click", () => {
