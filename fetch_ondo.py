@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
 DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
+KST = timezone(timedelta(hours=9))
 
 # 1~10번: 기존 검증 세트 / 11~20번: 인기 확장 세트 (DART corp_code는 corpCode.xml로 교차 확인 권장)
 STOCKS = [
@@ -46,6 +47,26 @@ def http_get_text(url: str, timeout: int = 15) -> str:
         raise RuntimeError(f"HTTP {e.code}: {body}") from e
 
 
+def fetch_index_naver(code: str) -> dict:
+    try:
+        raw = http_get_text(f"https://m.stock.naver.com/api/index/{code}/basic")
+        data = json.loads(raw)
+        val = str(data.get("closePrice", "")).strip()
+        pct_raw = str(data.get("fluctuationsRatio", "")).strip()
+        pct = ""
+        if pct_raw:
+            cleaned = pct_raw.rstrip("%").strip()
+            try:
+                num = float(cleaned.replace(",", ""))
+                pct = f"{num:+.2f}%"
+            except ValueError:
+                pct = pct_raw if pct_raw.endswith("%") else f"{pct_raw}%"
+        return {"value": val or "-", "change_pct": pct}
+    except Exception as e:
+        print(f"[지수 실패] {code}: {e}")
+        return {"value": "-", "change_pct": ""}
+
+
 def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
     url = f"https://m.stock.naver.com/api/stock/{code}/basic"
     data = json.loads(http_get_text(url))
@@ -53,7 +74,7 @@ def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
     rate_str = str(data.get("fluctuationsRatio", "0"))
     latest_price = int(float(price_str)) if price_str else 0
 
-    end_dt = datetime.now()
+    end_dt = datetime.now(KST)
     start_dt = end_dt - timedelta(days=60)
     hist_url = (
         f"https://api.finance.naver.com/siseJson.naver"
@@ -78,7 +99,7 @@ def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
 def fetch_dart_titles(corp_code: str) -> list[str]:
     if not DART_KEY:
         return []
-    bgn_de = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+    bgn_de = (datetime.now(KST) - timedelta(days=30)).strftime("%Y%m%d")
     url = (
         f"https://opendart.fss.or.kr/api/list.json"
         f"?crtfc_key={DART_KEY}&corp_code={corp_code}&bgn_de={bgn_de}&page_count=5"
@@ -149,157 +170,4 @@ def list_available_models(timeout: int = 15) -> list[str]:
 
 
 def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple[int, str]:
-    host = "generativelanguage.googleapis.com"
-    path = f"/v1beta/models/{model}:generateContent"
-    body = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "x-goog-api-key": GEMINI_KEY,
-        "Content-Length": str(len(body)),
-    }
-    conn = http.client.HTTPSConnection(host, timeout=timeout)
-    try:
-        conn.request("POST", path, body=body, headers=headers)
-        resp = conn.getresponse()
-        raw = resp.read().decode("utf-8", errors="replace")
-        return resp.status, raw
-    finally:
-        conn.close()
-
-
-def summarize_with_gemini(
-    name: str,
-    temp: int,
-    closes: list[float],
-    titles: list[str],
-    discovered_models: list[str],
-) -> dict:
-    band = temp_band_label(temp)
-    default_flow = (
-        f"실시간 수급 미연동; 최근 공시 {len(titles)}건 기준 확인 필요"
-        if titles
-        else "실시간 수급 미연동; 최근 30일 주요 공시 없음"
-    )
-    fallback_reason = (
-        f"최근 공시 {len(titles)}건 기준 요약(AI 일시 지연)"
-        if titles
-        else "최근 종가 추이 기준 요약(AI 일시 지연)"
-    )
-
-    if not GEMINI_KEY:
-        return {
-            "reason": fallback_reason,
-            "temp_note": f"온도 {temp}도는 {band}입니다.",
-            "flow_note": default_flow,
-        }
-
-    prompt = (
-        "너는 한국 주식 데이터를 초보자용 JSON으로만 정리한다. 매수/매도 추천 금지.\n"
-        "규칙:\n"
-        "1) reason: 최근 종가 추이와 공시 제목을 합친 1문장 요약.\n"
-        f"2) temp_note: 반드시 온도 {temp}도({band})와 모순되지 않게 1문장 작성. '과열'은 70 초과일 때만 사용.\n"
-        "3) flow_note: 외국인/기관 수급 수치가 없으므로 '수급 미연동'을 전제로 공시 성격만 1문장 작성.\n"
-        f"입력 -> 종목:{name}, 최근종가:{closes[-5:]}, 온도:{temp}, 공시:{titles[:3]}\n"
-        '출력 형식: {"reason":"...","temp_note":"...","flow_note":"..."}'
-    )
-    payload_obj = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1},
-    }
-
-    candidates = []
-    for m in discovered_models + [
-        "gemini-flash-lite-latest",
-        "gemini-flash-latest",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-    ]:
-        if m and is_text_flash_model(m) and m not in candidates:
-            candidates.append(m)
-
-    errors = []
-    for model in candidates[:5]:
-        for attempt in range(2):
-            try:
-                status, raw = post_gemini_https(model, payload_obj)
-                if status in (429, 503) and attempt == 0:
-                    time.sleep(2.5 if status == 429 else 1.5)
-                    continue
-                if status != 200:
-                    errors.append(f"{model}:HTTP_{status}")
-                    break
-                res = json.loads(raw)
-                parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-                parsed = extract_json_object(text)
-
-                reason = str(parsed.get("reason") or fallback_reason).strip()
-                temp_note = str(parsed.get("temp_note") or "").strip()
-                flow_note = str(parsed.get("flow_note") or "").strip()
-
-                if temp <= 70 and ("과열" in temp_note or "뜨겁" in temp_note):
-                    temp_note = f"온도 {temp}도는 {band}입니다."
-                if not temp_note:
-                    temp_note = f"온도 {temp}도는 {band}입니다."
-
-                if "수급" not in flow_note and "공시" not in flow_note:
-                    flow_note = default_flow
-
-                print(f"[AI 성공] {name}: {model}")
-                return {"reason": reason, "temp_note": temp_note, "flow_note": flow_note}
-            except Exception as e:
-                errors.append(f"{model}:{type(e).__name__}")
-                break
-
-    print(f"[AI fallback] {name}: {' | '.join(errors)[:200]}")
-    return {
-        "reason": fallback_reason,
-        "temp_note": f"온도 {temp}도는 {band}입니다.",
-        "flow_note": default_flow,
-    }
-
-
-def main():
-    discovered_models = list_available_models()
-    print(f"[감지된 모델] {discovered_models}")
-
-    results = []
-    for idx, (code, corp_code, name) in enumerate(STOCKS):
-        if idx > 0:
-            time.sleep(2.0)
-        try:
-            closes, latest_price, flt_rt = fetch_prices_naver(code)
-            temp = calc_temp(closes)
-        except Exception as e:
-            print(f"[시세 실패] {name}: {e}")
-            closes, latest_price, flt_rt, temp = [], 0, "0", 50
-
-        try:
-            titles = fetch_dart_titles(corp_code)
-        except Exception as e:
-            print(f"[공시 실패] {name}: {e}")
-            titles = []
-
-        summary = summarize_with_gemini(name, temp, closes, titles, discovered_models)
-
-        results.append({
-            "code": code,
-            "name": name,
-            "price": latest_price,
-            "change_pct": flt_rt,
-            "temp": temp,
-            "titles": titles[:3],
-            **summary,
-        })
-kst_now = datetime.now(timezone(timedelta(hours=9)))
-    payload = {
-        "updated_at": kst_now.strftime("%Y-%m-%d %H:%M KST"),
-        "market_weather": "자동 업데이트 완료 — 종목별 온도와 공시를 확인하세요.",
-        "items": results,
-    }
-    with open("data.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-if __name__ == "__main__":
-    main()
+    host = "generativelanguage.googleapis.
