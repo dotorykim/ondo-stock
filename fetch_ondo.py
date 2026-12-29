@@ -4,7 +4,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 OUT_PATH = os.environ.get("OUT_PATH", "data.json")
@@ -16,10 +16,12 @@ DEFAULT_ITEMS = [
     ("000270", "기아"),
 ]
 
+
 def http_get_json(url: str, timeout: int = 15):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
+
 
 def load_existing_data(path: str) -> dict:
     if not os.path.exists(path):
@@ -30,6 +32,7 @@ def load_existing_data(path: str) -> dict:
             return data if isinstance(data, dict) else {"items": []}
     except Exception:
         return {"items": []}
+
 
 def extract_json_summary(raw: str) -> str:
     if not raw:
@@ -55,23 +58,26 @@ def extract_json_summary(raw: str) -> str:
         except Exception:
             return m.group(1).strip()
 
-    if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\")", s, flags=re.I):
+    if re.search(r'(```|format\s*:\s*json|^\s*\{?\s*"summary")', s, flags=re.I):
         return ""
     return s
+
 
 def is_valid_summary(text: str) -> bool:
     if not text or len(text.strip()) < 15:
         return False
     t = text.strip()
-    if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\"|^\s*\{?\s*$)", t, flags=re.I):
+    if re.search(r'(```|format\s*:\s*json|^\s*\{?\s*"summary"|^\s*\{?\s*$)', t, flags=re.I):
         return False
     return True
+
 
 def fallback_summary_text(item: dict) -> str:
     return (
         f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 "
         f"{item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
     )
+
 
 def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
     url = (
@@ -106,6 +112,7 @@ def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flas
     raw = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
     return extract_json_summary(raw)
 
+
 def build_summary(item: dict, api_key: str, model: str) -> str:
     fallback = fallback_summary_text(item)
     if not api_key:
@@ -131,6 +138,7 @@ def build_summary(item: dict, api_key: str, model: str) -> str:
 
     return fallback
 
+
 def fetch_naver_index(code: str) -> dict:
     url = f"https://m.stock.naver.com/api/index/{code}/basic"
     try:
@@ -143,8 +151,12 @@ def fetch_naver_index(code: str) -> dict:
     except Exception:
         return {"value": "-", "change_pct": "0.00%"}
 
+
 def fetch_naver_stock(code: str) -> tuple[int, str, list[float]]:
-    url = f"https://api.finance.naver.com/siseJson.naver?symbol={code}&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
+    url = (
+        f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
+        "&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
+    )
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -163,6 +175,7 @@ def fetch_naver_stock(code: str) -> tuple[int, str, list[float]]:
     except Exception:
         pass
     return 0, "0.00%", []
+
 
 def calc_temp(closes: list[float], prev_temp: int) -> tuple[int, str]:
     if len(closes) >= 20:
@@ -183,53 +196,10 @@ def calc_temp(closes: list[float], prev_temp: int) -> tuple[int, str]:
         label = "높은 편(단기 과열 주의)"
     return temp, label
 
+
 def main():
     existing = load_existing_data(OUT_PATH)
     prev_items = existing.get("items") or []
     prev_map = {str(x.get("code", "")).strip(): x for x in prev_items if isinstance(x, dict)}
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
-
-    targets = [
-        (str(x.get("code", "")).strip(), str(x.get("name", "")).strip())
-        for x in prev_items
-        if isinstance(x, dict) and x.get("code")
-    ] or DEFAULT_ITEMS
-
-    items = []
-    for code, name in targets:
-        prev = prev_map.get(code) or {}
-        price, change_pct, closes = fetch_naver_stock(code)
-        if price <= 0 and prev.get("price"):
-            price = int(prev["price"])
-        if change_pct == "0.00%" and prev.get("change_pct") not in (None, "", "0.00%"):
-            change_pct = prev["change_pct"]
-        if not closes and isinstance(prev.get("closes_60d"), list):
-            closes = prev["closes_60d"]
-
-        prev_temp = int(prev.get("temp", 50) or 50)
-        temp, temp_label = calc_temp(closes, prev_temp)
-
-        item = {
-            "code": code,
-            "name": name,
-            "price": price,
-            "change_pct": change_pct,
-            "temp": temp,
-            "temp_label": temp_label,
-            "summary": "",
-            "disclosures": prev.get("disclosures") if isinstance(prev.get("disclosures"), list) else [],
-            "closes_60d": closes,
-        }
-        item["summary"] = build_summary(item, api_key=api_key, model=model)
-        items.append(item)
-
-    kospi = fetch_naver_index("KOSPI")
-    kosdaq = fetch_naver_index("KOSDAQ")
-    if kospi["value"] == "-" and isinstance((existing.get("indices") or {}).get("KOSPI"), dict):
-        kospi = existing["indices"]["KOSPI"]
-    if kosdaq["value"] == "-" and isinstance((existing.get("indices") or {}).get("KOSDAQ"), dict):
-        kosdaq = existing["indices"]["KOSDAQ"]
-
-    avg_temp = int(round(sum(x["temp"] for x in items) / len(
+    api_key =
