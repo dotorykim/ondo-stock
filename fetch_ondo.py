@@ -1,148 +1,69 @@
-import json
-import os
-import re
-import time
-import urllib.parse
-import urllib.request
+import json, os, re, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
-OUT_PATH = os.environ.get("OUT_PATH", "data.json")
+OUT = os.environ.get("OUT_PATH", "data.json")
+ITEMS = [("005930", "삼성전자"), ("000660", "SK하이닉스"), ("005380", "현대차"), ("000270", "기아")]
 
-DEFAULT_ITEMS = [
-    ("005930", "삼성전자"),
-    ("000660", "SK하이닉스"),
-    ("005380", "현대차"),
-    ("000270", "기아"),
-]
-
-
-def http_get_json(url: str, timeout: int = 15):
+def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8", errors="replace"))
 
-
-def load_existing_data(path: str) -> dict:
-    if not os.path.exists(path):
-        return {"items": []}
+def load_prev():
+    if not os.path.exists(OUT):
+        return {}
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {"items": []}
+        with open(OUT, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
     except Exception:
-        return {"items": []}
+        return {}
 
-
-def extract_json_summary(raw: str) -> str:
+def clean_text(raw):
     if not raw:
         return ""
-    s = raw.strip()
-    s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
-    s = re.sub(r"\s*```$", "", s, flags=re.I)
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I | re.S)
     s = re.sub(r"^format\s*:\s*json\s*", "", s, flags=re.I).strip()
-
     try:
         obj = json.loads(s)
         if isinstance(obj, dict) and isinstance(obj.get("summary"), str):
-            val = obj["summary"].strip()
-            if val:
-                return val
+            s = obj["summary"].strip()
     except Exception:
-        pass
-
-    m = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', s, flags=re.S)
-    if m:
-        try:
-            return json.loads(f'"{m.group(1)}"').strip()
-        except Exception:
-            return m.group(1).strip()
-
-    if re.search(r'(```|format\s*:\s*json|^\s*\{?\s*"summary")', s, flags=re.I):
+        m = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', s, re.S)
+        if m:
+            s = m.group(1).replace('\\"', '"').strip()
+    if re.search(r'(```|format\s*:\s*json|^\s*\{?\s*"summary")', s, re.I):
         return ""
     return s
 
-
-def is_valid_summary(text: str) -> bool:
-    if not text or len(text.strip()) < 15:
-        return False
-    t = text.strip()
-    if re.search(r'(```|format\s*:\s*json|^\s*\{?\s*"summary"|^\s*\{?\s*$)', t, flags=re.I):
-        return False
-    return True
-
-
-def fallback_summary_text(item: dict) -> str:
-    return (
-        f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 "
-        f"{item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
-    )
-
-
-def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 512,
-            "responseMimeType": "application/json",
-            "responseSchema": {
-                "type": "OBJECT",
-                "properties": {"summary": {"type": "STRING"}},
-                "required": ["summary"],
-            },
-        },
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    candidates = data.get("candidates") or []
-    if not candidates:
-        return ""
-    parts = ((candidates[0].get("content") or {}).get("parts")) or []
-    raw = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-    return extract_json_summary(raw)
-
-
-def build_summary(item: dict, api_key: str, model: str) -> str:
-    fallback = fallback_summary_text(item)
+def make_summary(item, api_key, model):
+    fb = f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 {item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
     if not api_key:
-        return fallback
-
-    disclosures_str = ", ".join(item.get("disclosures") or []) or "최근 주요 공시 없음"
-    prompt = (
-        "한국 주식 온도지수 요약 1문장만 JSON으로 작성해.\n"
-        "반드시 현재 온도 숫자와 구간을 정확히 반영하고, 마크다운 코드블록이나 접두사 없이 "
-        '{"summary":"..."} 형식만 반환.\n'
-        f"종목: {item['name']}({item['code']}), 현재가: {item['price']}, 등락률: {item['change_pct']}, "
-        f"온도: {item['temp']}({item['temp_label']}), 공시: {disclosures_str}"
-    )
-
-    for attempt in range(3):
+        return fb
+    url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+    prompt = f'한국 주식 요약 1문장만 JSON {{"summary":"..."}}으로 반환. 현재 온도 {item["temp"]}({item["temp_label"]}) 반영. 종목:{item["name"]}({item["code"]}), 현재가:{item["price"]}, 등락률:{item["change_pct"]}'
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400, "responseMimeType": "application/json"},
+    }).encode("utf-8")
+    for i in range(3):
         try:
-            candidate = call_gemini_summary(prompt, api_key=api_key, model=model)
-            if is_valid_summary(candidate) and str(item["temp"]) in candidate:
-                return candidate
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=25) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            parts = (((d.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+            txt = clean_text("".join(p.get("text", "") for p in parts if isinstance(p, dict)))
+            if len(txt) >= 12 and str(item["temp"]) in txt:
+                return txt
         except Exception:
             pass
-        time.sleep(1.2 * (attempt + 1))
+        time.sleep(1.2 * (i + 1))
+    return fb
 
-    return fallback
-
-
-def fetch_naver_index(code: str) -> dict:
-    url = f"https://m.stock.naver.com/api/index/{code}/basic"
+def fetch_index(code):
     try:
-        d = http_get_json(url)
+        d = get_json(f"[https://m.stock.naver.com/api/index/](https://m.stock.naver.com/api/index/){code}/basic")
         val = str(d.get("closePrice") or "").replace(",", "").strip()
         rate = str(d.get("fluctuationsRatio") or "").strip()
         sign = str((d.get("compareToPreviousPrice") or {}).get("name") or "").upper()
@@ -151,55 +72,74 @@ def fetch_naver_index(code: str) -> dict:
     except Exception:
         return {"value": "-", "change_pct": "0.00%"}
 
-
-def fetch_naver_stock(code: str) -> tuple[int, str, list[float]]:
-    url = (
-        f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
-        "&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
-    )
+def fetch_stock(code):
     try:
+        url = f"[https://api.finance.naver.com/siseJson.naver?symbol=](https://api.finance.naver.com/siseJson.naver?symbol=){code}&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("euc-kr", errors="replace").strip()
+        with urllib.request.urlopen(req, timeout=15) as r:
+            raw = r.read().decode("euc-kr", errors="replace").strip()
         rows = json.loads(raw.replace("'", '"'))
-        closes = []
-        for r in rows[1:]:
-            if isinstance(r, list) and len(r) >= 5 and r[4] is not None:
-                closes.append(float(r[4]))
-        closes = closes[-60:]
+        closes = [float(x[4]) for x in rows[1:] if isinstance(x, list) and len(x) >= 5 and x[4] is not None][-60:]
         if len(closes) >= 2:
-            last, prev = closes[-1], closes[-2]
-            pct_num = ((last - prev) / prev) * 100 if prev else 0.0
-            pct = f"{'+' if pct_num > 0 else ''}{pct_num:.2f}%"
-            return int(round(last)), pct, closes
+            pct = ((closes[-1] - closes[-2]) / closes[-2]) * 100
+            return int(round(closes[-1])), f"{'+' if pct > 0 else ''}{pct:.2f}%", closes
     except Exception:
         pass
     return 0, "0.00%", []
 
-
-def calc_temp(closes: list[float], prev_temp: int) -> tuple[int, str]:
-    if len(closes) >= 20:
-        mn, mx = min(closes), max(closes)
-        if mx > mn:
-            temp = int(round(((closes[-1] - mn) / (mx - mn)) * 100))
-            temp = max(0, min(100, temp))
-        else:
-            temp = prev_temp
+def calc_temp(closes, prev_temp):
+    if len(closes) >= 20 and max(closes) > min(closes):
+        t = int(round(((closes[-1] - min(closes)) / (max(closes) - min(closes))) * 100))
+        t = max(0, min(100, t))
     else:
-        temp = prev_temp
-
-    if temp <= 30:
-        label = "낮은 편(관망·저점 부근)"
-    elif temp < 70:
-        label = "중립 구간(추세 확인)"
-    else:
-        label = "높은 편(단기 과열 주의)"
-    return temp, label
-
+        t = prev_temp
+    lbl = "낮은 편(관망·저점 부근)" if t <= 30 else ("중립 구간(추세 확인)" if t < 70 else "높은 편(단기 과열 주의)")
+    return t, lbl
 
 def main():
-    existing = load_existing_data(OUT_PATH)
-    prev_items = existing.get("items") or []
-    prev_map = {str(x.get("code", "")).strip(): x for x in prev_items if isinstance(x, dict)}
+    prev = load_prev()
+    prev_map = {str(x.get("code", "")): x for x in (prev.get("items") or []) if isinstance(x, dict)}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    targets = [(str(x.get("code", "")), str(x.get("name", ""))) for x in (prev.get("items") or []) if x.get("code")] or ITEMS
 
-    api_key =
+    items = []
+    for code, name in targets:
+        p = prev_map.get(code) or {}
+        price, pct, closes = fetch_stock(code)
+        if price <= 0 and p.get("price"):
+            price = int(p["price"])
+        if not closes and isinstance(p.get("closes_60d"), list):
+            closes = p["closes_60d"]
+        temp, lbl = calc_temp(closes, int(p.get("temp", 50) or 50))
+        item = {
+            "code": code, "name": name, "price": price, "change_pct": pct,
+            "temp": temp, "temp_label": lbl, "summary": "",
+            "disclosures": p.get("disclosures") if isinstance(p.get("disclosures"), list) else [],
+            "closes_60d": closes,
+        }
+        item["summary"] = make_summary(item, api_key, model)
+        items.append(item)
+
+    idx_prev = prev.get("indices") or {}
+    kospi = fetch_index("KOSPI")
+    kosdaq = fetch_index("KOSDAQ")
+    if kospi["value"] == "-" and isinstance(idx_prev.get("KOSPI"), dict):
+        kospi = idx_prev["KOSPI"]
+    if kosdaq["value"] == "-" and isinstance(idx_prev.get("KOSDAQ"), dict):
+        kosdaq = idx_prev["KOSDAQ"]
+
+    avg_temp = int(round(sum(x["temp"] for x in items) / len(items))) if items else 50
+    band = "저온 구간" if avg_temp <= 30 else ("과열 구간" if avg_temp >= 70 else "중립 구간")
+    out = {
+        "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"),
+        "avg_temp": avg_temp,
+        "market_weather": f"자동 업데이트 완료 — 평균 온도 {avg_temp}° ({band})",
+        "indices": {"KOSPI": kospi, "KOSDAQ": kosdaq},
+        "items": items,
+    }
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+
+if __name__ == "__main__":
+    main()
