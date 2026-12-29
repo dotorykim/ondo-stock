@@ -39,7 +39,6 @@ def extract_json_summary(raw: str) -> str:
     s = re.sub(r"\s*```$", "", s, flags=re.I)
     s = re.sub(r"^format\s*:\s*json\s*", "", s, flags=re.I).strip()
 
-    # 1) 전체 JSON 파싱 시도
     try:
         obj = json.loads(s)
         if isinstance(obj, dict) and isinstance(obj.get("summary"), str):
@@ -49,7 +48,6 @@ def extract_json_summary(raw: str) -> str:
     except Exception:
         pass
 
-    # 2) 문자열 내 {"summary": "..."} 블록 추출 시도
     m = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', s, flags=re.S)
     if m:
         try:
@@ -57,7 +55,6 @@ def extract_json_summary(raw: str) -> str:
         except Exception:
             return m.group(1).strip()
 
-    # 3) 코드펜스/프롬프트 찌꺼기가 섞인 텍스트면 거부
     if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\")", s, flags=re.I):
         return ""
     return s
@@ -69,6 +66,12 @@ def is_valid_summary(text: str) -> bool:
     if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\"|^\s*\{?\s*$)", t, flags=re.I):
         return False
     return True
+
+def fallback_summary_text(item: dict) -> str:
+    return (
+        f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 "
+        f"{item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
+    )
 
 def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
     url = (
@@ -103,23 +106,16 @@ def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flas
     raw = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
     return extract_json_summary(raw)
 
-def build_summary(item: dict, prev_item: dict | None, api_key: str, model: str) -> str:
-    prev_summary = (prev_item or {}).get("summary", "")
-    fallback_summary = (
-        prev_summary
-        if is_valid_summary(prev_summary)
-        else (
-            f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 "
-            f"{item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
-        )
-    )
+def build_summary(item: dict, api_key: str, model: str) -> str:
+    fallback = fallback_summary_text(item)
     if not api_key:
-        return fallback_summary
+        return fallback
 
     disclosures_str = ", ".join(item.get("disclosures") or []) or "최근 주요 공시 없음"
     prompt = (
         "한국 주식 온도지수 요약 1문장만 JSON으로 작성해.\n"
-        "마크다운 코드블록이나 접두사 금지. 반드시 {\"summary\":\"...\"} 형식만 반환.\n"
+        "반드시 현재 온도 숫자와 구간을 정확히 반영하고, 마크다운 코드블록이나 접두사 없이 "
+        '{"summary":"..."} 형식만 반환.\n'
         f"종목: {item['name']}({item['code']}), 현재가: {item['price']}, 등락률: {item['change_pct']}, "
         f"온도: {item['temp']}({item['temp_label']}), 공시: {disclosures_str}"
     )
@@ -127,16 +123,15 @@ def build_summary(item: dict, prev_item: dict | None, api_key: str, model: str) 
     for attempt in range(3):
         try:
             candidate = call_gemini_summary(prompt, api_key=api_key, model=model)
-            if is_valid_summary(candidate):
+            if is_valid_summary(candidate) and str(item["temp"]) in candidate:
                 return candidate
         except Exception:
             pass
         time.sleep(1.2 * (attempt + 1))
 
-    return fallback_summary
+    return fallback
 
 def fetch_naver_index(code: str) -> dict:
-    # 네이버 금융 모바일/POLL 지수 API
     url = f"https://m.stock.naver.com/api/index/{code}/basic"
     try:
         d = http_get_json(url)
@@ -149,7 +144,6 @@ def fetch_naver_index(code: str) -> dict:
         return {"value": "-", "change_pct": "0.00%"}
 
 def fetch_naver_stock(code: str) -> tuple[int, str, list[float]]:
-    # 일별 시세 API (최근 60일 종가 및 전일 대비 등락률)
     url = f"https://api.finance.naver.com/siseJson.naver?symbol={code}&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -228,7 +222,7 @@ def main():
             "disclosures": prev.get("disclosures") if isinstance(prev.get("disclosures"), list) else [],
             "closes_60d": closes,
         }
-        item["summary"] = build_summary(item, prev, api_key=api_key, model=model)
+        item["summary"] = build_summary(item, api_key=api_key, model=model)
         items.append(item)
 
     kospi = fetch_naver_index("KOSPI")
@@ -238,20 +232,4 @@ def main():
     if kosdaq["value"] == "-" and isinstance((existing.get("indices") or {}).get("KOSDAQ"), dict):
         kosdaq = existing["indices"]["KOSDAQ"]
 
-    avg_temp = int(round(sum(x["temp"] for x in items) / len(items))) if items else 50
-    band = "저온 구간" if avg_temp <= 30 else ("과열 구간" if avg_temp >= 70 else "중립 구간")
-    now_kst = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
-
-    out = {
-        "updated_at": now_kst,
-        "avg_temp": avg_temp,
-        "market_weather": f"자동 업데이트 완료 — 평균 온도 {avg_temp}° ({band})",
-        "indices": {"KOSPI": kospi, "KOSDAQ": kosdaq},
-        "items": items,
-    }
-
-    with open(OUT_PATH, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=2)
-
-if __name__ == "__main__":
-    main()
+    avg_temp = int(round(sum(x["temp"] for x in items) / len(
