@@ -1,305 +1,257 @@
-import http.client
 import json
 import os
+import re
 import time
-import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timezone, timedelta
 
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
-DART_KEY = os.environ.get("DART_API_KEY", "").strip().strip('"').strip("'")
 KST = timezone(timedelta(hours=9))
-OUTPUT_PATH = Path("data.json")
+OUT_PATH = os.environ.get("OUT_PATH", "data.json")
 
-STOCKS = [
-    ("005930", "00126380", "삼성전자"),
-    ("000660", "00164779", "SK하이닉스"),
-    ("005380", "00164742", "현대차"),
-    ("000270", "00164788", "기아"),
-    ("035420", "00266961", "NAVER"),
-    ("035720", "00258801", "카카오"),
-    ("207940", "00877059", "삼성바이오로직스"),
-    ("068270", "00420943", "셀트리온"),
-    ("105560", "00688996", "KB금융"),
-    ("373220", "01515323", "LG에너지솔루션"),
-    ("006400", "00126362", "삼성SDI"),
-    ("247540", "00877253", "에코프로비엠"),
-    ("086520", "00356361", "에코프로"),
-    ("055550", "00382199", "신한지주"),
-    ("329180", "01488720", "HD현대중공업"),
-    ("012450", "00164520", "한화에어로스페이스"),
-    ("042700", "00120182", "한미반도체"),
-    ("196170", "00860327", "알테오젠"),
-    ("034020", "00164797", "두산에너빌리티"),
-    ("000810", "00164733", "삼성화재"),
+DEFAULT_ITEMS = [
+    ("005930", "삼성전자"),
+    ("000660", "SK하이닉스"),
+    ("005380", "현대차"),
+    ("000270", "기아"),
 ]
 
-EXCLUDED_MODEL_KEYWORDS = ("tts", "image", "audio", "embedding", "veo", "imagen", "live")
-
-
-def http_get_text(url: str, timeout: int = 15) -> str:
+def http_get_json(url: str, timeout: int = 15):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+def load_existing_data(path: str) -> dict:
+    if not os.path.exists(path):
+        return {"items": []}
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")[:200]
-        raise RuntimeError(f"HTTP {e.code}: {body}") from e
-
-
-def format_rate(rate_raw: str) -> str:
-    cleaned = str(rate_raw or "").rstrip("%").replace(",", "").strip()
-    if not cleaned:
-        return ""
-    try:
-        return f"{float(cleaned):+.2f}%"
-    except ValueError:
-        return cleaned if cleaned.endswith("%") else f"{cleaned}%"
-
-
-def fetch_index_naver(code: str) -> dict:
-    endpoints = [
-        f"https://m.stock.naver.com/api/index/{code}/basic",
-        f"https://m.stock.naver.com/api/index/{code}/price?pageSize=1&page=1",
-    ]
-    last_err = None
-    for url in endpoints:
-        try:
-            data = json.loads(http_get_text(url))
-            row = data[0] if isinstance(data, list) and data else data
-            if not isinstance(row, dict):
-                continue
-            val = str(row.get("closePrice") or "").strip()
-            pct = format_rate(str(row.get("fluctuationsRatio") or ""))
-            if val:
-                return {"value": val, "change_pct": pct}
-        except Exception as e:
-            last_err = e
-
-    print(f"[지수 실패] {code}: {last_err}")
-    return {"value": "-", "change_pct": ""}
-
-
-def fetch_prices_naver(code: str) -> tuple[list[float], int, str]:
-    url = f"https://m.stock.naver.com/api/stock/{code}/basic"
-    data = json.loads(http_get_text(url))
-    price_str = str(data.get("closePrice", "0")).replace(",", "").strip()
-    rate_str = format_rate(str(data.get("fluctuationsRatio", "0")))
-    latest_price = int(float(price_str)) if price_str else 0
-
-    end_dt = datetime.now(KST)
-    start_dt = end_dt - timedelta(days=60)
-    hist_url = (
-        f"https://api.finance.naver.com/siseJson.naver"
-        f"?symbol={code}&requestType=1"
-        f"&startTime={start_dt.strftime('%Y%m%d')}"
-        f"&endTime={end_dt.strftime('%Y%m%d')}&timeframe=day"
-    )
-    closes: list[float] = []
-    try:
-        raw = http_get_text(hist_url).replace("'", '"')
-        rows = json.loads(raw)
-        for row in rows[1:]:
-            if isinstance(row, list) and len(row) > 4 and row[4] is not None:
-                closes.append(float(row[4]))
-    except Exception as e:
-        print(f"[일봉 실패] {code}: {e}")
-
-    if not closes and latest_price > 0:
-        closes = [float(latest_price)]
-    return closes, latest_price, rate_str
-
-
-def fetch_dart_titles(corp_code: str) -> list[str]:
-    if not DART_KEY:
-        return []
-    bgn_de = (datetime.now(KST) - timedelta(days=30)).strftime("%Y%m%d")
-    url = (
-        f"https://opendart.fss.or.kr/api/list.json"
-        f"?crtfc_key={DART_KEY}&corp_code={corp_code}&bgn_de={bgn_de}&page_count=5"
-    )
-    try:
-        data = json.loads(http_get_text(url))
-        return [row.get("report_nm", "") for row in data.get("list", []) if row.get("report_nm")]
-    except Exception as e:
-        print(f"[DART 실패] {corp_code}: {e}")
-        return []
-
-
-def calc_temp(closes: list[float]) -> int:
-    if len(closes) < 2:
-        return 50
-    low, high = min(closes), max(closes)
-    if high == low:
-        return 50
-    return max(0, min(100, round((closes[-1] - low) / (high - low) * 100)))
-
-
-def temp_band_label(temp: int) -> str:
-    if temp < 30:
-        return "낮은 편(관망·저점 부근)"
-    if temp <= 70:
-        return "중립 구간"
-    return "높은 편(단기 과열 주의)"
-
-
-def extract_json_object(text: str) -> dict:
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.strip("`")
-        if cleaned.lower().startswith("json"):
-            cleaned = cleaned[4:].strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
-
-
-def is_text_flash_model(name: str) -> bool:
-    low = name.lower()
-    return "flash" in low and not any(k in low for k in EXCLUDED_MODEL_KEYWORDS)
-
-
-def list_available_models(timeout: int = 15) -> list[str]:
-    if not GEMINI_KEY:
-        return []
-    host = "generativelanguage.googleapis.com"
-    conn = http.client.HTTPSConnection(host, timeout=timeout)
-    try:
-        conn.request("GET", "/v1beta/models", headers={"x-goog-api-key": GEMINI_KEY})
-        resp = conn.getresponse()
-        if resp.status != 200:
-            return []
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        found: list[str] = []
-        for m in data.get("models", []):
-            methods = m.get("supportedGenerationMethods", [])
-            if "generateContent" in methods:
-                name = str(m.get("name", "")).replace("models/", "")
-                if is_text_flash_model(name) and name not in found:
-                    found.append(name)
-        return found[:4]
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {"items": []}
     except Exception:
-        return []
-    finally:
-        conn.close()
+        return {"items": []}
 
+def extract_json_summary(raw: str) -> str:
+    if not raw:
+        return ""
+    s = raw.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```$", "", s, flags=re.I)
+    s = re.sub(r"^format\s*:\s*json\s*", "", s, flags=re.I).strip()
 
-def post_gemini_https(model: str, payload_obj: dict, timeout: int = 25) -> tuple[int, str]:
-    host = "generativelanguage.googleapis.com"
-    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    # 1) 전체 JSON 파싱 시도
     try:
-        body = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json; charset=utf-8",
-            "x-goog-api-key": GEMINI_KEY,
-        }
-        conn.request("POST", f"/v1beta/models/{model}:generateContent", body=body, headers=headers)
-        resp = conn.getresponse()
-        raw = resp.read().decode("utf-8", errors="replace")
-        return resp.status, raw
-    finally:
-        conn.close()
+        obj = json.loads(s)
+        if isinstance(obj, dict) and isinstance(obj.get("summary"), str):
+            val = obj["summary"].strip()
+            if val:
+                return val
+    except Exception:
+        pass
 
+    # 2) 문자열 내 {"summary": "..."} 블록 추출 시도
+    m = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', s, flags=re.S)
+    if m:
+        try:
+            return json.loads(f'"{m.group(1)}"').strip()
+        except Exception:
+            return m.group(1).strip()
 
-def summarize_with_gemini(models: list[str], name: str, code: str, temp: int, disclosures: list[str]) -> str:
-    fallback = (
-        f"최근 공시 {len(disclosures)}건 기준 {temp_band_label(temp)} 흐름입니다."
-        if disclosures
-        else f"최근 60일 가격 위치 기준 {temp_band_label(temp)}입니다."
-    )
-    if not GEMINI_KEY or not models:
-        return fallback
+    # 3) 코드펜스/프롬프트 찌꺼기가 섞인 텍스트면 거부
+    if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\")", s, flags=re.I):
+        return ""
+    return s
 
-    prompt = (
-        f"종목: {name} ({code}), 온도지수: {temp}/100 ({temp_band_label(temp)}), "
-        f"최근 30일 공시: {', '.join(disclosures[:3]) or '없음'}. "
-        "한국어로 1~2문장 핵심 요약만 JSON {\"summary\":\"...\"} 형태로 답하세요."
+def is_valid_summary(text: str) -> bool:
+    if not text or len(text.strip()) < 15:
+        return False
+    t = text.strip()
+    if re.search(r"(```|format\s*:\s*json|^\s*\{?\s*\"summary\"|^\s*\{?\s*$)", t, flags=re.I):
+        return False
+    return True
+
+def call_gemini_summary(prompt: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
     )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 180},
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 512,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {"summary": {"type": "STRING"}},
+                "required": ["summary"],
+            },
+        },
     }
-    for model in models:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    candidates = data.get("candidates") or []
+    if not candidates:
+        return ""
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    raw = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    return extract_json_summary(raw)
+
+def build_summary(item: dict, prev_item: dict | None, api_key: str, model: str) -> str:
+    prev_summary = (prev_item or {}).get("summary", "")
+    fallback_summary = (
+        prev_summary
+        if is_valid_summary(prev_summary)
+        else (
+            f"{item['name']}({item['code']})는 현재 온도지수 {item['temp']}로 "
+            f"{item['temp_label']} 구간에 있으며 최근 공시 및 종가 흐름을 참고해야 합니다."
+        )
+    )
+    if not api_key:
+        return fallback_summary
+
+    disclosures_str = ", ".join(item.get("disclosures") or []) or "최근 주요 공시 없음"
+    prompt = (
+        "한국 주식 온도지수 요약 1문장만 JSON으로 작성해.\n"
+        "마크다운 코드블록이나 접두사 금지. 반드시 {\"summary\":\"...\"} 형식만 반환.\n"
+        f"종목: {item['name']}({item['code']}), 현재가: {item['price']}, 등락률: {item['change_pct']}, "
+        f"온도: {item['temp']}({item['temp_label']}), 공시: {disclosures_str}"
+    )
+
+    for attempt in range(3):
         try:
-            status, raw = post_gemini_https(model, payload)
-            if status == 200:
-                parsed = json.loads(raw)
-                parts = (
-                    parsed.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [])
-                )
-                text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                if text:
-                    try:
-                        obj = extract_json_object(text)
-                        if isinstance(obj.get("summary"), str) and obj["summary"].strip():
-                            return obj["summary"].strip()
-                    except Exception:
-                        return text[:200]
-        except Exception as e:
-            print(f"[Gemini 실패] {code} ({model}): {e}")
-    return fallback
+            candidate = call_gemini_summary(prompt, api_key=api_key, model=model)
+            if is_valid_summary(candidate):
+                return candidate
+        except Exception:
+            pass
+        time.sleep(1.2 * (attempt + 1))
 
+    return fallback_summary
 
-def main() -> None:
-    now_kst = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
-    print(f"[시작] updated_at={now_kst}")
+def fetch_naver_index(code: str) -> dict:
+    # 네이버 금융 모바일/POLL 지수 API
+    url = f"https://m.stock.naver.com/api/index/{code}/basic"
+    try:
+        d = http_get_json(url)
+        val = str(d.get("closePrice") or "").replace(",", "").strip()
+        rate = str(d.get("fluctuationsRatio") or "").strip()
+        sign = str((d.get("compareToPreviousPrice") or {}).get("name") or "").upper()
+        pct = f"{'-' if 'FALL' in sign or 'LOWER' in sign else '+'}{rate.lstrip('+-')}%" if rate else "0.00%"
+        return {"value": f"{float(val):,.2f}" if val else "-", "change_pct": pct}
+    except Exception:
+        return {"value": "-", "change_pct": "0.00%"}
 
-    models = list_available_models()
-    print(f"[감지된 모델] {models or ['fallback']}")
+def fetch_naver_stock(code: str) -> tuple[int, str, list[float]]:
+    # 일별 시세 API (최근 60일 종가 및 전일 대비 등락률)
+    url = f"https://api.finance.naver.com/siseJson.naver?symbol={code}&requestType=1&startTime=20250101&endTime=20261231&timeframe=day"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("euc-kr", errors="replace").strip()
+        rows = json.loads(raw.replace("'", '"'))
+        closes = []
+        for r in rows[1:]:
+            if isinstance(r, list) and len(r) >= 5 and r[4] is not None:
+                closes.append(float(r[4]))
+        closes = closes[-60:]
+        if len(closes) >= 2:
+            last, prev = closes[-1], closes[-2]
+            pct_num = ((last - prev) / prev) * 100 if prev else 0.0
+            pct = f"{'+' if pct_num > 0 else ''}{pct_num:.2f}%"
+            return int(round(last)), pct, closes
+    except Exception:
+        pass
+    return 0, "0.00%", []
 
-    kospi = fetch_index_naver("KOSPI")
-    kosdaq = fetch_index_naver("KOSDAQ")
-    print(f"[지수] KOSPI={kospi} / KOSDAQ={kosdaq}")
+def calc_temp(closes: list[float], prev_temp: int) -> tuple[int, str]:
+    if len(closes) >= 20:
+        mn, mx = min(closes), max(closes)
+        if mx > mn:
+            temp = int(round(((closes[-1] - mn) / (mx - mn)) * 100))
+            temp = max(0, min(100, temp))
+        else:
+            temp = prev_temp
+    else:
+        temp = prev_temp
+
+    if temp <= 30:
+        label = "낮은 편(관망·저점 부근)"
+    elif temp < 70:
+        label = "중립 구간(추세 확인)"
+    else:
+        label = "높은 편(단기 과열 주의)"
+    return temp, label
+
+def main():
+    existing = load_existing_data(OUT_PATH)
+    prev_items = existing.get("items") or []
+    prev_map = {str(x.get("code", "")).strip(): x for x in prev_items if isinstance(x, dict)}
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+
+    targets = [
+        (str(x.get("code", "")).strip(), str(x.get("name", "")).strip())
+        for x in prev_items
+        if isinstance(x, dict) and x.get("code")
+    ] or DEFAULT_ITEMS
 
     items = []
-    for code, corp_code, name in STOCKS:
-        try:
-            closes, price, change_pct = fetch_prices_naver(code)
-            temp = calc_temp(closes)
-            disclosures = fetch_dart_titles(corp_code)
-            summary = summarize_with_gemini(models, name, code, temp, disclosures)
-        except Exception as e:
-            print(f"[종목 실패] {name} ({code}): {e}")
-            closes, price, change_pct, temp, disclosures = [], 0, "", 50, []
-            summary = "시세 또는 공시 조회가 일시적으로 지연되었습니다."
+    for code, name in targets:
+        prev = prev_map.get(code) or {}
+        price, change_pct, closes = fetch_naver_stock(code)
+        if price <= 0 and prev.get("price"):
+            price = int(prev["price"])
+        if change_pct == "0.00%" and prev.get("change_pct") not in (None, "", "0.00%"):
+            change_pct = prev["change_pct"]
+        if not closes and isinstance(prev.get("closes_60d"), list):
+            closes = prev["closes_60d"]
 
-        items.append(
-            {
-                "code": code,
-                "name": name,
-                "price": price,
-                "change_pct": change_pct,
-                "temp": temp,
-                "temp_label": temp_band_label(temp),
-                "summary": summary,
-                "disclosures": disclosures[:3],
-                "closes_60d": closes[-60:],
-            }
-        )
-        time.sleep(0.15)
+        prev_temp = int(prev.get("temp", 50) or 50)
+        temp, temp_label = calc_temp(closes, prev_temp)
 
-    avg_temp = round(sum(i["temp"] for i in items) / len(items)) if items else 50
-    payload = {
+        item = {
+            "code": code,
+            "name": name,
+            "price": price,
+            "change_pct": change_pct,
+            "temp": temp,
+            "temp_label": temp_label,
+            "summary": "",
+            "disclosures": prev.get("disclosures") if isinstance(prev.get("disclosures"), list) else [],
+            "closes_60d": closes,
+        }
+        item["summary"] = build_summary(item, prev, api_key=api_key, model=model)
+        items.append(item)
+
+    kospi = fetch_naver_index("KOSPI")
+    kosdaq = fetch_naver_index("KOSDAQ")
+    if kospi["value"] == "-" and isinstance((existing.get("indices") or {}).get("KOSPI"), dict):
+        kospi = existing["indices"]["KOSPI"]
+    if kosdaq["value"] == "-" and isinstance((existing.get("indices") or {}).get("KOSDAQ"), dict):
+        kosdaq = existing["indices"]["KOSDAQ"]
+
+    avg_temp = int(round(sum(x["temp"] for x in items) / len(items))) if items else 50
+    band = "저온 구간" if avg_temp <= 30 else ("과열 구간" if avg_temp >= 70 else "중립 구간")
+    now_kst = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+
+    out = {
         "updated_at": now_kst,
-        "market_weather": f"자동 업데이트 완료 — 평균 온도 {avg_temp}° ({temp_band_label(avg_temp)})",
         "avg_temp": avg_temp,
-        "indices": {
-            "KOSPI": kospi,
-            "KOSDAQ": kosdaq,
-        },
+        "market_weather": f"자동 업데이트 완료 — 평균 온도 {avg_temp}° ({band})",
+        "indices": {"KOSPI": kospi, "KOSDAQ": kosdaq},
         "items": items,
     }
 
-    tmp_path = OUTPUT_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp_path.replace(OUTPUT_PATH)
-    print(f"[저장 완료] {OUTPUT_PATH} ({len(items)}개 종목, {now_kst})")
-
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
 
 if __name__ == "__main__":
     main()
